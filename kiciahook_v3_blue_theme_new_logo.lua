@@ -59615,6 +59615,81 @@ if type(skinVisualOverrides) ~= "table" then
     getgenv().KiciaSkinVisualOverrides = skinVisualOverrides
 end
 
+-- Persistent local storage for the skin editor. Overrides are loaded on startup
+-- and written after every Apply / Reset, with a manual Save button as backup.
+local skinOverrideSavePath = "kiciahook/rivals_v3/cosmetics/states/skin_visual_overrides.json"
+local function saveSkinVisualOverrides()
+    local writefile = K.fn("writefile")
+    if not writefile then
+        return false, "This executor does not provide writefile."
+    end
+
+    local payload = {}
+    for weaponName, skins in pairs(skinVisualOverrides) do
+        if type(weaponName) == "string" and type(skins) == "table" then
+            local cleanSkins = {}
+            for originalName, entry in pairs(skins) do
+                if type(originalName) == "string" and type(entry) == "table" then
+                    local clean = {}
+                    for _, key in ipairs({ "Name", "Image", "OriginalImage", "OriginalImage2" }) do
+                        if type(entry[key]) == "string" and entry[key] ~= "" then
+                            clean[key] = entry[key]
+                        end
+                    end
+                    if next(clean) ~= nil then cleanSkins[originalName] = clean end
+                end
+            end
+            if next(cleanSkins) ~= nil then payload[weaponName] = cleanSkins end
+        end
+    end
+
+    local okEncode, encoded = pcall(function()
+        return _HttpService:JSONEncode(payload)
+    end)
+    if not okEncode then return false, "Could not encode skin overrides." end
+
+    local okWrite, err = pcall(writefile, skinOverrideSavePath, encoded)
+    if not okWrite then return false, tostring(err) end
+    return true
+end
+
+local function loadSkinVisualOverrides()
+    local readfile = K.fn("readfile")
+    local isfile = K.fn("isfile")
+    if not readfile or not isfile then return false end
+    local okExists, exists = pcall(isfile, skinOverrideSavePath)
+    if not okExists or not exists then return false end
+    local okRead, contents = pcall(readfile, skinOverrideSavePath)
+    if not okRead or type(contents) ~= "string" then return false end
+    local okDecode, decoded = pcall(function()
+        return _HttpService:JSONDecode(contents)
+    end)
+    if not okDecode or type(decoded) ~= "table" then return false end
+
+    for weaponName, skins in pairs(decoded) do
+        if type(weaponName) == "string" and type(skins) == "table" then
+            skinVisualOverrides[weaponName] = skinVisualOverrides[weaponName] or {}
+            for originalName, entry in pairs(skins) do
+                if type(originalName) == "string" and type(entry) == "table" then
+                    local clean = {}
+                    for _, key in ipairs({ "Name", "Image", "OriginalImage", "OriginalImage2" }) do
+                        if type(entry[key]) == "string" and entry[key] ~= "" then
+                            clean[key] = entry[key]
+                        end
+                    end
+                    if next(clean) ~= nil then
+                        skinVisualOverrides[weaponName][originalName] = clean
+                    end
+                end
+            end
+        end
+    end
+    getgenv().KiciaSkinVisualOverrides = skinVisualOverrides
+    return true
+end
+
+loadSkinVisualOverrides()
+
 local function skinDisplayName(weaponName, realName)
     local byWeapon = skinVisualOverrides[weaponName]
     local override = type(byWeapon) == "table" and byWeapon[realName] or nil
@@ -59951,6 +60026,9 @@ local skinEditApply = skinEditSection:AddButton({
 local skinEditReset = skinEditSection:AddButton({
     Label = "Reset This Skin",
 })
+local skinEditSave = skinEditSection:AddButton({
+    Label = "Save All Skin Edits",
+})
 local skinEditStatus = skinEditSection:AddLabel({
     Label = "Local Rivals UI + catalog display edits. Original skin selection is preserved.",
     TextColor = Color3.fromRGB(105, 190, 255),
@@ -60029,8 +60107,22 @@ skinEditApply:OnClick(function()
         fn50(v135, v134.Value, tbl22, false)
         fn52()
     end
+    local saved, saveError = saveSkinVisualOverrides()
     queueRivalsSkinVisualScan()
-    skinEditStatus:SetLabel("Applied locally to " .. weaponName .. " / " .. originalName .. ".")
+    if saved then
+        skinEditStatus:SetLabel("Applied and saved locally: " .. weaponName .. " / " .. originalName .. ".")
+    else
+        skinEditStatus:SetLabel("Applied for this session, but could not save: " .. tostring(saveError))
+    end
+end)
+
+skinEditSave:OnClick(function()
+    local saved, saveError = saveSkinVisualOverrides()
+    if saved then
+        skinEditStatus:SetLabel("Saved all skin name / icon edits. They will load next time.")
+    else
+        skinEditStatus:SetLabel("Save failed: " .. tostring(saveError))
+    end
 end)
 
 skinEditReset:OnClick(function()
@@ -60052,8 +60144,13 @@ skinEditReset:OnClick(function()
         fn50(v135, v134.Value, tbl22, false)
         fn52()
     end
+    local saved, saveError = saveSkinVisualOverrides()
     queueRivalsSkinVisualScan()
-    skinEditStatus:SetLabel("Reset the local display override for " .. originalName .. ".")
+    if saved then
+        skinEditStatus:SetLabel("Reset and saved changes for " .. originalName .. ".")
+    else
+        skinEditStatus:SetLabel("Reset for this session, but could not save: " .. tostring(saveError))
+    end
 end)
 
 
