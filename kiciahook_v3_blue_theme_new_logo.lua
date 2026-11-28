@@ -60064,18 +60064,28 @@ local function updateLiveSkinSelector()
         return
     end
 
-    local namesByDisplay = {}
+    -- Build lookup tables from the original game skin name and original icon.
+    -- Applying the image replacement globally also catches the selected-skin
+    -- preview/header and the small equipped-weapon icon in the bottom-right HUD.
+    local textOverrides = {}
+    local imageOverrides = {}
+
     for weaponName, byWeapon in pairs(skinVisualOverrides) do
         if type(byWeapon) == "table" then
             for realName, override in pairs(byWeapon) do
                 if type(override) == "table" then
-                    local displayName = type(override.Name) == "string" and
-                        override.Name ~= "" and override.Name or realName
-                    namesByDisplay[displayName] = {
-                        Weapon = weaponName,
-                        RealName = realName,
-                        Override = override,
-                    }
+                    local displayName = type(override.Name) == "string"
+                        and override.Name ~= "" and override.Name or realName
+
+                    textOverrides[realName] = displayName
+
+                    local replacementImage = override.Image
+                    if type(replacementImage) == "string" and replacementImage ~= "" then
+                        local originalImage = fn37(realName)
+                        if type(originalImage) == "string" and originalImage ~= "" then
+                            imageOverrides[originalImage] = replacementImage
+                        end
+                    end
                 end
             end
         end
@@ -60085,66 +60095,33 @@ local function updateLiveSkinSelector()
         if object:IsA("TextLabel") or object:IsA("TextButton") then
             local originalText = getOriginalGuiValue(object, "Text")
             if type(originalText) == "string" then
-                local match
-                for weaponName, byWeapon in pairs(skinVisualOverrides) do
-                    if type(byWeapon) == "table" then
-                        for realName, override in pairs(byWeapon) do
-                            if type(override) == "table" then
-                                local displayName = type(override.Name) == "string" and
-                                    override.Name ~= "" and override.Name or realName
-                                if originalText == realName or originalText == displayName then
-                                    match = {
-                                        RealName = realName,
-                                        DisplayName = displayName,
-                                        Override = override,
-                                    }
-                                    break
-                                end
-                            end
-                        end
-                    end
-                    if match then break end
-                end
-
-                if match then
+                local displayName = textOverrides[originalText]
+                if displayName then
                     pcall(function()
-                        object.Text = match.DisplayName
+                        object.Text = displayName
                     end)
+                elseif object.Text ~= originalText then
+                    -- Restore labels when an override is reset.
+                    pcall(function()
+                        object.Text = originalText
+                    end)
+                end
+            end
+        end
 
-                    local originalIcon = fn37(match.RealName)
-                    local replacementIcon = match.Override.Image
-                    if type(replacementIcon) == "string" and replacementIcon ~= "" then
-                        local ancestor = object.Parent
-                        for _ = 1, 6 do
-                            if not ancestor then break end
-                            local candidates = {}
-                            for _, child in ipairs(ancestor:GetDescendants()) do
-                                if (child:IsA("ImageLabel") or child:IsA("ImageButton"))
-                                    and child.Visible then
-                                    table.insert(candidates, child)
-                                end
-                            end
-
-                            local selectedIcon
-                            for _, candidate in ipairs(candidates) do
-                                local oldImage = getOriginalGuiValue(candidate, "Image")
-                                if oldImage == originalIcon then
-                                    selectedIcon = candidate
-                                    break
-                                end
-                            end
-                            if not selectedIcon and #candidates == 1 then
-                                selectedIcon = candidates[1]
-                            end
-                            if selectedIcon then
-                                pcall(function()
-                                    selectedIcon.Image = replacementIcon
-                                end)
-                                break
-                            end
-                            ancestor = ancestor.Parent
-                        end
-                    end
+        if object:IsA("ImageLabel") or object:IsA("ImageButton") then
+            local originalImage = getOriginalGuiValue(object, "Image")
+            if type(originalImage) == "string" then
+                local replacementImage = imageOverrides[originalImage]
+                if replacementImage then
+                    pcall(function()
+                        object.Image = replacementImage
+                    end)
+                elseif object.Image ~= originalImage then
+                    -- Restore images when an override is reset.
+                    pcall(function()
+                        object.Image = originalImage
+                    end)
                 end
             end
         end
