@@ -60071,6 +60071,42 @@ local skinEditAnimationSpeed = skinEditSection:AddTextBox({
     Label = "Animation Speed (0.1 - 5)",
     Placeholder = "1",
 })
+local skinModelAnimationHeading = skinEditSection:AddLabel({
+    Label = "MODEL ANIMATION REPLACEMENTS - add one original/replacement pair per animation",
+    TextColor = Color3.fromRGB(105, 190, 255),
+})
+-- Dynamic one-to-one model animation replacement rows. Each row has its own
+-- original animation asset ID and its own replacement animation asset ID.
+local skinModelAnimationRows = {}
+local skinModelAnimationRowCount = 0
+local function addSkinModelAnimationRow(originalValue, replacementValue)
+    skinModelAnimationRowCount += 1
+    local rowNumber = skinModelAnimationRowCount
+    local originalBox = skinEditSection:AddTextBox({
+        Label = "Model Animation " .. rowNumber .. " - Original ID",
+        Placeholder = "Original gun animation asset ID",
+    })
+    local replacementBox = skinEditSection:AddTextBox({
+        Label = "Model Animation " .. rowNumber .. " - Replacement ID",
+        Placeholder = "Unique replacement animation asset ID",
+    })
+    if originalValue then originalBox:Set(originalValue, true) end
+    if replacementValue then replacementBox:Set(replacementValue, true) end
+    table.insert(skinModelAnimationRows, { Original = originalBox, Replacement = replacementBox })
+end
+addSkinModelAnimationRow()
+local skinAddModelAnimation = skinEditSection:AddButton({
+    Label = "+ Add Another Model Animation",
+})
+skinAddModelAnimation:OnClick(function()
+    if #skinModelAnimationRows >= 30 then
+        skinEditStatus:SetLabel("Maximum of 30 model animation replacement pairs per skin.")
+        return
+    end
+    addSkinModelAnimationRow()
+    skinEditStatus:SetLabel("Added another model animation row. Give it a unique original and replacement ID.")
+end)
+
 local skinEditApply = skinEditSection:AddButton({
     Label = "Apply Name / Icon",
     Variant = "primary",
@@ -60206,37 +60242,6 @@ skinPresetDeleteButton:OnClick(function()
     else skinEditStatus:SetLabel("Removed for this session, but could not save: " .. tostring(err)) end
 end)
 
--- Dynamic one-to-one model animation replacement rows. Each row has its own
--- original animation asset ID and its own replacement animation asset ID.
-local skinModelAnimationRows = {}
-local skinModelAnimationRowCount = 0
-local function addSkinModelAnimationRow(originalValue, replacementValue)
-    skinModelAnimationRowCount += 1
-    local rowNumber = skinModelAnimationRowCount
-    local originalBox = skinEditSection:AddTextBox({
-        Label = "Model Animation " .. rowNumber .. " - Original ID",
-        Placeholder = "Original gun animation asset ID",
-    })
-    local replacementBox = skinEditSection:AddTextBox({
-        Label = "Model Animation " .. rowNumber .. " - Replacement ID",
-        Placeholder = "Unique replacement animation asset ID",
-    })
-    if originalValue then originalBox:Set(originalValue, true) end
-    if replacementValue then replacementBox:Set(replacementValue, true) end
-    table.insert(skinModelAnimationRows, { Original = originalBox, Replacement = replacementBox })
-end
-addSkinModelAnimationRow()
-local skinAddModelAnimation = skinEditSection:AddButton({
-    Label = "+ Add Another Model Animation",
-})
-skinAddModelAnimation:OnClick(function()
-    if #skinModelAnimationRows >= 30 then
-        skinEditStatus:SetLabel("Maximum of 30 model animation replacement pairs per skin.")
-        return
-    end
-    addSkinModelAnimationRow()
-    skinEditStatus:SetLabel("Added another model animation row. Give it a unique original and replacement ID.")
-end)
 
 local function normalizeSkinImage(value)
     value = tostring(value or ""):match("^%s*(.-)%s*$")
@@ -60731,10 +60736,15 @@ local function getSkinModelAnimationReplacement(animationId)
                 selection = arg.Cosmetics:GetSkinChangerSelections(weaponName)
             end)
             local selectedSkin = selection and selection.Skin
-            if type(selectedSkin) == "table" then selectedSkin = selectedSkin.Name end
+            -- Skin selections are stored as catalog item records in some builds
+            -- and as plain names in others. Resolve both forms consistently.
+            if type(selectedSkin) == "table" then
+                selectedSkin = selectedSkin.Name or selectedSkin.Id or selectedSkin.Value
+            end
             selectedSkin = tostring(selectedSkin or "")
             for originalSkinName, entry in pairs(skins) do
-                if (selectedSkin == originalSkinName or selectedSkin == skinDisplayName(weaponName, originalSkinName))
+                local displaySkinName = skinDisplayName(weaponName, originalSkinName)
+                if (selectedSkin == originalSkinName or selectedSkin == displaySkinName)
                     and type(entry) == "table" and type(entry.ModelAnimations) == "table" then
                     for _, pair in ipairs(entry.ModelAnimations) do
                         if normalizeModelAnimationId(pair.OriginalId) == normalized then
@@ -60758,20 +60768,23 @@ if not _skinAnimHookInstalled then
         local hookOk = pcall(function()
             local wrapper = function(self, ...)
                 local method = getnamecall()
-                if method == "LoadAnimation" and typeof(self) == "Instance" and self:IsA("Animator") then
+                if method == "LoadAnimation" and typeof(self) == "Instance"
+                    and (self:IsA("Animator") or self:IsA("Humanoid") or self:IsA("AnimationController")) then
                     local args = table.pack(...)
                     local animationObject = args[1]
                     if typeof(animationObject) == "Instance" and animationObject:IsA("Animation") then
                         local replacementId = getSkinModelAnimationReplacement(animationObject.AnimationId)
-                        if replacementId then
+                        if replacementId and replacementId ~= normalizeModelAnimationId(animationObject.AnimationId) then
                             local originalId = animationObject.AnimationId
-                            animationObject.AnimationId = replacementId
-                            local callOk, results = pcall(function()
-                                return table.pack(_skinAnimOldNamecall(self, table.unpack(args, 1, args.n)))
-                            end)
-                            animationObject.AnimationId = originalId
-                            if not callOk then error(results) end
-                            return table.unpack(results, 1, results.n)
+                            local changed = pcall(function() animationObject.AnimationId = replacementId end)
+                            if changed then
+                                local callOk, results = pcall(function()
+                                    return table.pack(_skinAnimOldNamecall(self, table.unpack(args, 1, args.n)))
+                                end)
+                                pcall(function() animationObject.AnimationId = originalId end)
+                                if not callOk then error(results) end
+                                return table.unpack(results, 1, results.n)
+                            end
                         end
                     end
                 end
