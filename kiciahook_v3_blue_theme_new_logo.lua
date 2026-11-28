@@ -60027,112 +60027,13 @@ skinEditReset:OnClick(function()
 end)
 
 
--- Live Rivals skin-selector display bridge.
--- Updates visible client-side skin name labels and matching catalog icons.
--- This does not change the equipped cosmetic or server-side inventory.
-local liveSkinGuiOriginals = setmetatable({}, { __mode = "k" })
+-- SAFETY FIX:
+-- Removed the broad PlayerGui scan that changed every matching text/image
+-- across the entire game. That scan could overwrite profile, kill-feed,
+-- notification, and selector UI elements. Skin overrides remain limited to
+-- the Kicia skin catalog until the actual Rivals selector can be targeted
+-- through its own UI hierarchy without touching unrelated screens.
 
-local function getSkinOverride(weaponName, realName)
-    local byWeapon = skinVisualOverrides[weaponName]
-    local override = type(byWeapon) == "table" and byWeapon[realName] or nil
-    if type(override) == "table" then
-        return override
-    end
-    return nil
-end
-
-local function getOriginalGuiValue(object, property)
-    local state = liveSkinGuiOriginals[object]
-    if not state then
-        state = {}
-        liveSkinGuiOriginals[object] = state
-    end
-    if state[property] == nil then
-        local ok, value = pcall(function()
-            return object[property]
-        end)
-        if ok then
-            state[property] = value
-        end
-    end
-    return state[property]
-end
-
-local function updateLiveSkinSelector()
-    local playerGui = localPlayer:FindFirstChildOfClass("PlayerGui")
-    if not playerGui then
-        return
-    end
-
-    -- Build lookup tables from the original game skin name and original icon.
-    -- Applying the image replacement globally also catches the selected-skin
-    -- preview/header and the small equipped-weapon icon in the bottom-right HUD.
-    local textOverrides = {}
-    local imageOverrides = {}
-
-    for weaponName, byWeapon in pairs(skinVisualOverrides) do
-        if type(byWeapon) == "table" then
-            for realName, override in pairs(byWeapon) do
-                if type(override) == "table" then
-                    local displayName = type(override.Name) == "string"
-                        and override.Name ~= "" and override.Name or realName
-
-                    textOverrides[realName] = displayName
-
-                    local replacementImage = override.Image
-                    if type(replacementImage) == "string" and replacementImage ~= "" then
-                        local originalImage = fn37(realName)
-                        if type(originalImage) == "string" and originalImage ~= "" then
-                            imageOverrides[originalImage] = replacementImage
-                        end
-                    end
-                end
-            end
-        end
-    end
-
-    for _, object in ipairs(playerGui:GetDescendants()) do
-        if object:IsA("TextLabel") or object:IsA("TextButton") then
-            local originalText = getOriginalGuiValue(object, "Text")
-            if type(originalText) == "string" then
-                local displayName = textOverrides[originalText]
-                if displayName then
-                    pcall(function()
-                        object.Text = displayName
-                    end)
-                elseif object.Text ~= originalText then
-                    -- Restore labels when an override is reset.
-                    pcall(function()
-                        object.Text = originalText
-                    end)
-                end
-            end
-        end
-
-        if object:IsA("ImageLabel") or object:IsA("ImageButton") then
-            local originalImage = getOriginalGuiValue(object, "Image")
-            if type(originalImage) == "string" then
-                local replacementImage = imageOverrides[originalImage]
-                if replacementImage then
-                    pcall(function()
-                        object.Image = replacementImage
-                    end)
-                elseif object.Image ~= originalImage then
-                    -- Restore images when an override is reset.
-                    pcall(function()
-                        object.Image = originalImage
-                    end)
-                end
-            end
-        end
-    end
-end
-
-task.spawn(function()
-    while task.wait(0.35) do
-        pcall(updateLiveSkinSelector)
-    end
-end)
 
 v134 = v123:AddTextBox({ Label = "Search Skins" })
 v135 = v123:AddSkinChanger({ HeightMode = "Fill", State = "Loading" })
