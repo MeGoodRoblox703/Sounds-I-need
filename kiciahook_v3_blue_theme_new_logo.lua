@@ -59934,7 +59934,11 @@ local skinEditDisplay = skinEditSection:AddTextBox({
 })
 local skinEditOriginalImage = skinEditSection:AddTextBox({
     Label = "Original Skin Icon Asset ID",
-    Placeholder = "The current icon ID used by this skin",
+    Placeholder = "First existing icon ID",
+})
+local skinEditOriginalImage2 = skinEditSection:AddTextBox({
+    Label = "Second Original Skin Icon Asset ID",
+    Placeholder = "Optional alternate / second existing icon ID",
 })
 local skinEditImage = skinEditSection:AddTextBox({
     Label = "New Icon Asset ID",
@@ -59967,6 +59971,7 @@ skinEditApply:OnClick(function()
     local originalName = tostring(skinEditOriginal.Value or ""):match("^%s*(.-)%s*$")
     local displayName = tostring(skinEditDisplay.Value or ""):match("^%s*(.-)%s*$")
     local rawOriginalImage = tostring(skinEditOriginalImage.Value or ""):match("^%s*(.-)%s*$")
+    local rawOriginalImage2 = tostring(skinEditOriginalImage2.Value or ""):match("^%s*(.-)%s*$")
     local rawImage = tostring(skinEditImage.Value or ""):match("^%s*(.-)%s*$")
 
     if weaponName == "" or originalName == "" then
@@ -59988,7 +59993,12 @@ skinEditApply:OnClick(function()
 
     local originalImage = normalizeSkinImage(rawOriginalImage)
     if rawOriginalImage ~= "" and originalImage == nil then
-        skinEditStatus:SetLabel("Original icon must be a numeric asset ID or rbxassetid:// asset URL.")
+        skinEditStatus:SetLabel("First original icon must be a numeric asset ID or rbxassetid:// asset URL.")
+        return
+    end
+    local originalImage2 = normalizeSkinImage(rawOriginalImage2)
+    if rawOriginalImage2 ~= "" and originalImage2 == nil then
+        skinEditStatus:SetLabel("Second original icon must be a numeric asset ID or rbxassetid:// asset URL.")
         return
     end
     local image = normalizeSkinImage(rawImage)
@@ -60005,6 +60015,7 @@ skinEditApply:OnClick(function()
     local entry = skinVisualOverrides[weaponName][originalName] or {}
     entry.Name = displayName ~= "" and displayName or nil
     entry.OriginalImage = originalImage
+    entry.OriginalImage2 = originalImage2
     entry.Image = image
     if entry.Name == nil and entry.Image == nil then
         skinVisualOverrides[weaponName][originalName] = nil
@@ -60084,7 +60095,9 @@ local function skinUiCollectRowEvidence(root, record)
                 hasName = true
             end
         elseif node:IsA("ImageLabel") or node:IsA("ImageButton") then
-            if tostring(node.Image or "") == record.OriginalImage then
+            local currentImage = tostring(node.Image or "")
+            if currentImage == record.OriginalImage or currentImage == record.OriginalImage2
+                or currentImage == record.DefaultOriginalImage then
                 hasImage = true
             end
         end
@@ -60165,7 +60178,9 @@ local function scanRivalsSkinVisuals()
                     Weapon = weapon,
                     Original = originalName,
                     Display = type(override.Name) == "string" and override.Name ~= "" and override.Name or originalName,
-                    OriginalImage = tostring(override.OriginalImage or fn37(originalName) or ""),
+                    OriginalImage = tostring(override.OriginalImage or ""),
+                    OriginalImage2 = tostring(override.OriginalImage2 or ""),
+                    DefaultOriginalImage = tostring(fn37(originalName) or ""),
                     NewImage = override.Image,
                 }
                 recordsByName[originalName] = recordsByName[originalName] or {}
@@ -60187,7 +60202,10 @@ local function scanRivalsSkinVisuals()
             for _, records in pairs(recordsByName) do
                 for _, record in ipairs(records) do
                     local matchesValue = isText and (object.Text == record.Original or object.Text == record.Display)
-                        or isImage and record.NewImage ~= nil and object.Image == record.OriginalImage
+                        or isImage and record.NewImage ~= nil
+                            and (object.Image == record.OriginalImage
+                                or object.Image == record.OriginalImage2
+                                or object.Image == record.DefaultOriginalImage)
                     if matchesValue and skinUiRecordMatches(object, record) then
                         if isText and record.Display ~= record.Original then
                             local original = skinUiOriginals[object]
