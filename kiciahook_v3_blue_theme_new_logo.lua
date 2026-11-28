@@ -59606,6 +59606,35 @@ local tbl18 = {
 
 local tbl19 = { Unselected = true, None = v86[34], Random = true }
 
+-- Local-only display overrides for existing weapon skins.
+-- These change the names/icons shown in this script's catalog; they do not
+-- modify official game assets, inventory data, or what other players see.
+local skinVisualOverrides = getgenv().KiciaSkinVisualOverrides
+if type(skinVisualOverrides) ~= "table" then
+    skinVisualOverrides = {}
+    getgenv().KiciaSkinVisualOverrides = skinVisualOverrides
+end
+
+local function skinDisplayName(weaponName, realName)
+    local byWeapon = skinVisualOverrides[weaponName]
+    local override = type(byWeapon) == "table" and byWeapon[realName] or nil
+    return type(override) == "table" and
+        (type(override.Name) == "string" and override.Name ~= "" and override.Name or realName)
+        or realName
+end
+
+local function skinRealName(weaponName, shownName)
+    local byWeapon = skinVisualOverrides[weaponName]
+    if type(byWeapon) == "table" then
+        for realName, override in pairs(byWeapon) do
+            if type(override) == "table" and override.Name == shownName then
+                return realName
+            end
+        end
+    end
+    return shownName
+end
+
 local function fn40(arg)
 if arg == "" then
 return nil
@@ -59619,11 +59648,31 @@ return v119(arg3, arg) ~= nil
 end
 end
 
-local function fn41(arg, arg2)
+local function fn41(arg, arg2, weaponName)
 local v121 = table.clone(tbl18)
 
 for _, v122 in arg, nil, nil do
-table.insert(v121, { Name = v122, Image = fn37(v122), Render = arg2 and arg2(v122) })
+    local image = fn37(v122)
+    local shownName = v122
+
+    if weaponName ~= nil then
+        local byWeapon = skinVisualOverrides[weaponName]
+        local override = type(byWeapon) == "table" and byWeapon[v122] or nil
+        if type(override) == "table" then
+            if type(override.Name) == "string" and override.Name ~= "" then
+                shownName = override.Name
+            end
+            if type(override.Image) == "string" and override.Image ~= "" then
+                image = override.Image
+            end
+        end
+    end
+
+    table.insert(v121, {
+        Name = shownName,
+        Image = image,
+        Render = arg2 and arg2(v122),
+    })
 end
 
 return v121
@@ -59869,8 +59918,129 @@ fn49(v122)
 fn49(v125)
 fn49(v128)
 fn49(v132)
-local v134 = v123:AddTextBox({ Label = "Search Skins" })
-local v135 = v123:AddSkinChanger({ HeightMode = "Fill", State = "Loading" })
+local fn50, fn52, v134, v135, tbl22
+local skinEditSection = v121:AddSection({ Title = "Skin Name / Icon Editor", Side = "right" })
+local skinEditWeapon = skinEditSection:AddTextBox({
+    Label = "Weapon Name (exact)",
+    Placeholder = "Example: AR",
+})
+local skinEditOriginal = skinEditSection:AddTextBox({
+    Label = "Existing Skin Name (exact)",
+    Placeholder = "Enter the original catalog skin name",
+})
+local skinEditDisplay = skinEditSection:AddTextBox({
+    Label = "New Display Name",
+    Placeholder = "Leave blank to keep the original name",
+})
+local skinEditImage = skinEditSection:AddTextBox({
+    Label = "New Icon Asset ID",
+    Placeholder = "Asset ID or rbxassetid://...",
+})
+local skinEditApply = skinEditSection:AddButton({
+    Label = "Apply Name / Icon",
+    Variant = "primary",
+})
+local skinEditReset = skinEditSection:AddButton({
+    Label = "Reset This Skin",
+})
+local skinEditStatus = skinEditSection:AddLabel({
+    Label = "Local catalog-only edits. Original skin selection is preserved.",
+    TextColor = Color3.fromRGB(105, 190, 255),
+})
+
+local function normalizeSkinImage(value)
+    value = tostring(value or ""):match("^%s*(.-)%s*$")
+    if value == "" then return nil end
+    if value:match("^rbxassetid://%d+$") then return value end
+    if value:match("^%d+$") then return "rbxassetid://" .. value end
+    return nil
+end
+
+skinEditApply:OnClick(function()
+    local weaponName = tostring(skinEditWeapon.Value or ""):match("^%s*(.-)%s*$")
+    local originalName = tostring(skinEditOriginal.Value or ""):match("^%s*(.-)%s*$")
+    local displayName = tostring(skinEditDisplay.Value or ""):match("^%s*(.-)%s*$")
+    local rawImage = tostring(skinEditImage.Value or ""):match("^%s*(.-)%s*$")
+
+    if weaponName == "" or originalName == "" then
+        skinEditStatus:SetLabel("Enter the exact weapon and existing skin names.")
+        return
+    end
+
+    local found = false
+    for _, existingName in ipairs(fn42(weaponName)) do
+        if existingName == originalName then
+            found = true
+            break
+        end
+    end
+    if not found then
+        skinEditStatus:SetLabel("Skin not found for that weapon. Check spelling and capitalization.")
+        return
+    end
+
+    local image = normalizeSkinImage(rawImage)
+    if rawImage ~= "" and image == nil then
+        skinEditStatus:SetLabel("Icon must be a numeric asset ID or rbxassetid:// asset URL.")
+        return
+    end
+    if displayName == "" and image == nil then
+        skinEditStatus:SetLabel("Enter a new display name or icon ID. Use Reset to remove both overrides.")
+        return
+    end
+
+    skinVisualOverrides[weaponName] = skinVisualOverrides[weaponName] or {}
+    local entry = skinVisualOverrides[weaponName][originalName] or {}
+    entry.Name = displayName ~= "" and displayName or nil
+    entry.Image = image
+    if entry.Name == nil and entry.Image == nil then
+        skinVisualOverrides[weaponName][originalName] = nil
+    else
+        skinVisualOverrides[weaponName][originalName] = entry
+    end
+
+    if str7 == weaponName then
+        tbl22 = fn42(str7)
+        v135:SetItems(fn41(tbl22, nil, str7), true)
+        fn50(v135, v134.Value, tbl22, false)
+        fn52()
+    end
+    skinEditStatus:SetLabel("Applied locally to " .. weaponName .. " / " .. originalName .. ".")
+end)
+
+skinEditReset:OnClick(function()
+    local weaponName = tostring(skinEditWeapon.Value or ""):match("^%s*(.-)%s*$")
+    local originalName = tostring(skinEditOriginal.Value or ""):match("^%s*(.-)%s*$")
+    if weaponName == "" or originalName == "" then
+        skinEditStatus:SetLabel("Enter the exact weapon and existing skin names first.")
+        return
+    end
+    if type(skinVisualOverrides[weaponName]) == "table" then
+        skinVisualOverrides[weaponName][originalName] = nil
+        if next(skinVisualOverrides[weaponName]) == nil then
+            skinVisualOverrides[weaponName] = nil
+        end
+    end
+    if str7 == weaponName then
+        tbl22 = fn42(str7)
+        v135:SetItems(fn41(tbl22, nil, str7), true)
+        fn50(v135, v134.Value, tbl22, false)
+        fn52()
+    end
+    skinEditStatus:SetLabel("Reset the local display override for " .. originalName .. ".")
+end)
+
+
+-- SAFETY FIX:
+-- Removed the broad PlayerGui scan that changed every matching text/image
+-- across the entire game. That scan could overwrite profile, kill-feed,
+-- notification, and selector UI elements. Skin overrides remain limited to
+-- the Kicia skin catalog until the actual Rivals selector can be targeted
+-- through its own UI hierarchy without touching unrelated screens.
+
+
+v134 = v123:AddTextBox({ Label = "Search Skins" })
+v135 = v123:AddSkinChanger({ HeightMode = "Fill", State = "Loading" })
 local v136 = v126:AddTextBox({ Label = "Search Wraps" })
 local v137 = v126:AddToggle({ Label = "Inverted Wrap" })
 local v138 = v126:AddSkinChanger({ HeightMode = "Fill", State = "Loading" })
@@ -59882,14 +60052,14 @@ local v142 = v130:AddButton({ Label = "Retry Loading Charm Catalog", Variant = "
 v142:SetVisible(false)
 local v143 = v133:AddTextBox({ Label = "Search Finishers" })
 local v144 = v133:AddSkinChanger({ HeightMode = "Fill", State = "Loading" })
-local tbl22 = {}
+tbl22 = {}
 local tbl23 = {}
 local tbl24 = {}
 local tbl25 = {}
 local flag20 = false
 local flag21 = false
 
-local function fn50(arg3, arg4, arg5, arg6)
+fn50 = function(arg3, arg4, arg5, arg6)
 arg3:SetFilter(fn40(arg4))
 
 if arg4 ~= "" then
@@ -59967,7 +60137,7 @@ end, function()
 return v86[153]
 end)
 
-local function fn52()
+fn52 = function()
 if str7 == "All" then
 v135:Set(v86[96], true)
 v138:Set("Unselected", true)
@@ -59989,7 +60159,7 @@ return
 end
 
 local v145 = v86[34]
-v135:Set(fn39(skinChangerSelections.Skin), v145)
+v135:Set(skinDisplayName(str7, fn39(skinChangerSelections.Skin)), v145)
 local wrap = skinChangerSelections.Wrap
 
 if wrap ~= nil then
@@ -60010,7 +60180,7 @@ local flag22 = false
 arg2.Skins:OnFirstOpen(function()
 v135:SetState("Loading")
 tbl22 = fn42(str7)
-v135:SetItems(fn41(tbl22))
+v135:SetItems(fn41(tbl22, nil, str7))
 flag22 = true
 fn50(v135, v134.Value, tbl22, str7 == "All")
 fn52()
@@ -60121,7 +60291,7 @@ fn48 = function()
 if flag22 then
 v135:SetState("Loading")
 tbl22 = fn42(str7)
-v135:SetItems(fn41(tbl22), true)
+v135:SetItems(fn41(tbl22, nil, str7), true)
 fn50(v135, v134.Value, tbl22, str7 == "All")
 end
 
@@ -60141,7 +60311,7 @@ end)
 return
 end
 
-arg.Cosmetics:SetSkinChangerChoice(str7, { Kind = "Skin", Name = fn38(arg3) })
+arg.Cosmetics:SetSkinChangerChoice(str7, { Kind = "Skin", Name = fn38(skinRealName(str7, arg3)) })
 end)
 
 v138:OnChanged(function()
