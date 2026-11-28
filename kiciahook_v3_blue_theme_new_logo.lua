@@ -59932,6 +59932,10 @@ local skinEditDisplay = skinEditSection:AddTextBox({
     Label = "New Display Name",
     Placeholder = "Leave blank to keep the original name",
 })
+local skinEditOriginalImage = skinEditSection:AddTextBox({
+    Label = "Original Skin Icon Asset ID",
+    Placeholder = "The current icon ID used by this skin",
+})
 local skinEditImage = skinEditSection:AddTextBox({
     Label = "New Icon Asset ID",
     Placeholder = "Asset ID or rbxassetid://...",
@@ -59962,6 +59966,7 @@ skinEditApply:OnClick(function()
     local weaponName = tostring(skinEditWeapon.Value or ""):match("^%s*(.-)%s*$")
     local originalName = tostring(skinEditOriginal.Value or ""):match("^%s*(.-)%s*$")
     local displayName = tostring(skinEditDisplay.Value or ""):match("^%s*(.-)%s*$")
+    local rawOriginalImage = tostring(skinEditOriginalImage.Value or ""):match("^%s*(.-)%s*$")
     local rawImage = tostring(skinEditImage.Value or ""):match("^%s*(.-)%s*$")
 
     if weaponName == "" or originalName == "" then
@@ -59981,19 +59986,25 @@ skinEditApply:OnClick(function()
         return
     end
 
+    local originalImage = normalizeSkinImage(rawOriginalImage)
+    if rawOriginalImage ~= "" and originalImage == nil then
+        skinEditStatus:SetLabel("Original icon must be a numeric asset ID or rbxassetid:// asset URL.")
+        return
+    end
     local image = normalizeSkinImage(rawImage)
     if rawImage ~= "" and image == nil then
-        skinEditStatus:SetLabel("Icon must be a numeric asset ID or rbxassetid:// asset URL.")
+        skinEditStatus:SetLabel("New icon must be a numeric asset ID or rbxassetid:// asset URL.")
         return
     end
     if displayName == "" and image == nil then
-        skinEditStatus:SetLabel("Enter a new display name or icon ID. Use Reset to remove both overrides.")
+        skinEditStatus:SetLabel("Enter a new display name or new icon ID. Use Reset to remove overrides.")
         return
     end
 
     skinVisualOverrides[weaponName] = skinVisualOverrides[weaponName] or {}
     local entry = skinVisualOverrides[weaponName][originalName] or {}
     entry.Name = displayName ~= "" and displayName or nil
+    entry.OriginalImage = originalImage
     entry.Image = image
     if entry.Name == nil and entry.Image == nil then
         skinVisualOverrides[weaponName][originalName] = nil
@@ -60154,7 +60165,7 @@ local function scanRivalsSkinVisuals()
                     Weapon = weapon,
                     Original = originalName,
                     Display = type(override.Name) == "string" and override.Name ~= "" and override.Name or originalName,
-                    OriginalImage = tostring(fn37(originalName) or ""),
+                    OriginalImage = tostring(override.OriginalImage or fn37(originalName) or ""),
                     NewImage = override.Image,
                 }
                 recordsByName[originalName] = recordsByName[originalName] or {}
