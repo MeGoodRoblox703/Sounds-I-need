@@ -11140,10 +11140,13 @@ scrollingFrame.BackgroundTransparency = 1
 scrollingFrame.BorderSizePixel = 0
 scrollingFrame.Active = true
 scrollingFrame.CanvasSize = UDim2.fromOffset(0, 0)
-scrollingFrame.ScrollBarImageTransparency = 0.35
+scrollingFrame.ScrollBarImageTransparency = 0.25
 scrollingFrame.ScrollBarThickness = 0
 scrollingFrame.Selectable = false
 scrollingFrame.ScrollingDirection = Enum.ScrollingDirection.Y
+-- Keep menu scrolling vertical and predictable: no elastic overscroll bounce.
+scrollingFrame.ElasticBehavior = Enum.ElasticBehavior.Never
+scrollingFrame.ClipsDescendants = true
 arg:Bind(scrollingFrame, "ScrollBarImageColor3", "Accent")
 scrollingFrame.Parent = canvasGroup
 return { Group = canvasGroup, Body = scrollingFrame, Fade = { Tweening = false } }
@@ -12149,11 +12152,29 @@ end
 
 arg:_SetBodyHeight(n44, arg2 == true)
 
+local activeBody
 if activePage == nil then
-arg._hubView.Body.CanvasSize = UDim2.fromOffset(0, n38)
-arg._hubView.Body.ScrollBarThickness = n38 > n44 + v86[101] and v86[26] or 0
+activeBody = arg._hubView.Body
+activeBody.CanvasSize = UDim2.fromOffset(0, n38)
+activeBody.ScrollBarThickness = n38 > n44 + v86[101] and v86[26] or 0
 else
 activePage:_SetViewport(n44, n38)
+activeBody = activePage._view.Body
+end
+
+-- Clamp the current scroll offset whenever the menu content or viewport size
+-- changes. This prevents the view from getting stuck past the bottom after
+-- opening a long editor, switching pages, resizing, or closing a section.
+if activeBody ~= nil then
+    activeBody.ScrollingDirection = Enum.ScrollingDirection.Y
+    activeBody.ElasticBehavior = Enum.ElasticBehavior.Never
+    local maxCanvasY = math.max(0, n38 - n44)
+    local currentCanvas = activeBody.CanvasPosition
+    if currentCanvas.Y > maxCanvasY then
+        activeBody.CanvasPosition = Vector2.new(0, maxCanvasY)
+    elseif currentCanvas.X ~= 0 then
+        activeBody.CanvasPosition = Vector2.new(0, currentCanvas.Y)
+    end
 end
 end
 
