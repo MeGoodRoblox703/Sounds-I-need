@@ -59631,9 +59631,16 @@ local function saveSkinVisualOverrides()
             for originalName, entry in pairs(skins) do
                 if type(originalName) == "string" and type(entry) == "table" then
                     local clean = {}
-                    for _, key in ipairs({ "Name", "Image", "OriginalImage", "OriginalImage2" }) do
+                    for _, key in ipairs({ "Name", "Image", "OriginalImage", "OriginalImage2", "AnimationMode" }) do
                         if type(entry[key]) == "string" and entry[key] ~= "" then
                             clean[key] = entry[key]
+                        end
+                    end
+                    if type(entry.AnimationSpeed) == "number" then clean.AnimationSpeed = math.clamp(entry.AnimationSpeed, 0.1, 5) end
+                    if type(entry.AdditionalOriginalImages) == "table" then
+                        clean.AdditionalOriginalImages = {}
+                        for _, assetId in ipairs(entry.AdditionalOriginalImages) do
+                            if type(assetId) == "string" and assetId ~= "" then table.insert(clean.AdditionalOriginalImages, assetId) end
                         end
                     end
                     if next(clean) ~= nil then cleanSkins[originalName] = clean end
@@ -59672,9 +59679,16 @@ local function loadSkinVisualOverrides()
             for originalName, entry in pairs(skins) do
                 if type(originalName) == "string" and type(entry) == "table" then
                     local clean = {}
-                    for _, key in ipairs({ "Name", "Image", "OriginalImage", "OriginalImage2" }) do
+                    for _, key in ipairs({ "Name", "Image", "OriginalImage", "OriginalImage2", "AnimationMode" }) do
                         if type(entry[key]) == "string" and entry[key] ~= "" then
                             clean[key] = entry[key]
+                        end
+                    end
+                    if type(entry.AnimationSpeed) == "number" then clean.AnimationSpeed = math.clamp(entry.AnimationSpeed, 0.1, 5) end
+                    if type(entry.AdditionalOriginalImages) == "table" then
+                        clean.AdditionalOriginalImages = {}
+                        for _, assetId in ipairs(entry.AdditionalOriginalImages) do
+                            if type(assetId) == "string" and assetId ~= "" then table.insert(clean.AdditionalOriginalImages, assetId) end
                         end
                     end
                     if next(clean) ~= nil then
@@ -60019,6 +60033,18 @@ local skinEditImage = skinEditSection:AddTextBox({
     Label = "New Icon Asset ID",
     Placeholder = "Asset ID or rbxassetid://...",
 })
+local skinEditExtraImages = skinEditSection:AddTextBox({
+    Label = "Additional Original Icon IDs (comma-separated)",
+    Placeholder = "Add more original IDs for this same skin",
+})
+local skinEditAnimationMode = skinEditSection:AddTextBox({
+    Label = "Icon Animation (None / Spin / Pulse / Bounce / Shake)",
+    Placeholder = "Spin",
+})
+local skinEditAnimationSpeed = skinEditSection:AddTextBox({
+    Label = "Animation Speed (0.1 - 5)",
+    Placeholder = "1",
+})
 local skinEditApply = skinEditSection:AddButton({
     Label = "Apply Name / Icon",
     Variant = "primary",
@@ -60030,7 +60056,7 @@ local skinEditSave = skinEditSection:AddButton({
     Label = "Save All Skin Edits",
 })
 local skinEditStatus = skinEditSection:AddLabel({
-    Label = "Local Rivals UI + catalog display edits. Original skin selection is preserved.",
+    Label = "Edit skin names, icons, and icon animations by original asset ID. Extra IDs are comma-separated.",
     TextColor = Color3.fromRGB(105, 190, 255),
 })
 
@@ -60044,6 +60070,19 @@ local function normalizeSkinImage(value)
     return nil
 end
 
+local function parseAdditionalSkinImages(value)
+    local result, seen = {}, {}
+    for part in tostring(value or ""):gmatch("[^,]+") do
+        local normalized = normalizeSkinImage(part)
+        if not normalized then return nil end
+        if not seen[normalized] then
+            seen[normalized] = true
+            table.insert(result, normalized)
+        end
+    end
+    return result
+end
+
 skinEditApply:OnClick(function()
     local weaponName = tostring(skinEditWeapon.Value or ""):match("^%s*(.-)%s*$")
     local originalName = tostring(skinEditOriginal.Value or ""):match("^%s*(.-)%s*$")
@@ -60051,6 +60090,9 @@ skinEditApply:OnClick(function()
     local rawOriginalImage = tostring(skinEditOriginalImage.Value or ""):match("^%s*(.-)%s*$")
     local rawOriginalImage2 = tostring(skinEditOriginalImage2.Value or ""):match("^%s*(.-)%s*$")
     local rawImage = tostring(skinEditImage.Value or ""):match("^%s*(.-)%s*$")
+    local rawExtraImages = tostring(skinEditExtraImages.Value or "")
+    local rawAnimationMode = tostring(skinEditAnimationMode.Value or "None"):match("^%s*(.-)%s*$")
+    local rawAnimationSpeed = tostring(skinEditAnimationSpeed.Value or "1"):match("^%s*(.-)%s*$")
 
     if weaponName == "" or originalName == "" then
         skinEditStatus:SetLabel("Enter the exact weapon and existing skin names.")
@@ -60084,7 +60126,23 @@ skinEditApply:OnClick(function()
         skinEditStatus:SetLabel("New icon must be a numeric asset ID or rbxassetid:// asset URL.")
         return
     end
-    if displayName == "" and image == nil then
+    local extraImages = parseAdditionalSkinImages(rawExtraImages)
+    if extraImages == nil then
+        skinEditStatus:SetLabel("Additional icon IDs must be valid numeric IDs separated by commas.")
+        return
+    end
+    local animationModes = { None = true, Spin = true, Pulse = true, Bounce = true, Shake = true }
+    if rawAnimationMode == "" then rawAnimationMode = "None" end
+    if not animationModes[rawAnimationMode] then
+        skinEditStatus:SetLabel("Animation must be None, Spin, Pulse, Bounce, or Shake.")
+        return
+    end
+    local animationSpeed = tonumber(rawAnimationSpeed) or 1
+    if animationSpeed < 0.1 or animationSpeed > 5 then
+        skinEditStatus:SetLabel("Animation speed must be between 0.1 and 5.")
+        return
+    end
+    if displayName == "" and image == nil and #extraImages == 0 and rawAnimationMode == "None" then
         skinEditStatus:SetLabel("Enter a new display name or new icon ID. Use Reset to remove overrides.")
         return
     end
@@ -60094,8 +60152,12 @@ skinEditApply:OnClick(function()
     entry.Name = displayName ~= "" and displayName or nil
     entry.OriginalImage = originalImage
     entry.OriginalImage2 = originalImage2
+    entry.AdditionalOriginalImages = extraImages
+    entry.AnimationMode = rawAnimationMode
+    entry.AnimationSpeed = animationSpeed
     entry.Image = image
-    if entry.Name == nil and entry.Image == nil then
+    if entry.Name == nil and entry.Image == nil and entry.AnimationMode == "None"
+        and #extraImages == 0 and entry.OriginalImage == nil and entry.OriginalImage2 == nil then
         skinVisualOverrides[weaponName][originalName] = nil
     else
         skinVisualOverrides[weaponName][originalName] = entry
@@ -60162,6 +60224,55 @@ local skinUiOriginals = setmetatable({}, { __mode = "k" })
 local skinUiImageWatch = setmetatable({}, { __mode = "k" })
 local skinUiScanQueued = false
 local skinUiConnections = {}
+local skinUiAnimatedImages = setmetatable({}, { __mode = "k" })
+local skinUiAnimationConnection
+
+local function skinUiAnimateImage(imageObject, mode, speed)
+    if mode == nil or mode == "None" then
+        skinUiAnimatedImages[imageObject] = nil
+        return
+    end
+    if not skinUiAnimatedImages[imageObject] then
+        skinUiAnimatedImages[imageObject] = {
+            Rotation = imageObject.Rotation,
+            Transparency = imageObject.ImageTransparency,
+            Position = imageObject.Position,
+            Started = os.clock(),
+        }
+    end
+    local state = skinUiAnimatedImages[imageObject]
+    state.Mode = mode
+    state.Speed = math.clamp(tonumber(speed) or 1, 0.1, 5)
+    if not skinUiAnimationConnection then
+        skinUiAnimationConnection = game:GetService("RunService").RenderStepped:Connect(function()
+            local now = os.clock()
+            for target, animation in pairs(skinUiAnimatedImages) do
+                if not target or not target.Parent then
+                    skinUiAnimatedImages[target] = nil
+                else
+                    local t = (now - animation.Started) * animation.Speed
+                    local rotation = animation.Rotation
+                    local transparency = animation.Transparency
+                    local position = animation.Position
+                    if animation.Mode == "Spin" then
+                        rotation = rotation + (t * 180) % 360
+                    elseif animation.Mode == "Pulse" then
+                        transparency = math.clamp(animation.Transparency + (math.sin(t * math.pi * 2) + 1) * 0.22, 0, 0.85)
+                    elseif animation.Mode == "Bounce" then
+                        position = animation.Position + UDim2.fromOffset(0, math.sin(t * math.pi * 2) * 5)
+                    elseif animation.Mode == "Shake" then
+                        rotation = rotation + math.sin(t * math.pi * 8) * 8
+                    end
+                    pcall(function()
+                        target.Rotation = rotation
+                        target.ImageTransparency = transparency
+                        target.Position = position
+                    end)
+                end
+            end
+        end)
+    end
+end
 
 local function skinUiLower(value)
     return tostring(value or ""):lower()
@@ -60253,6 +60364,16 @@ local function scanRivalsSkinVisuals()
 
     -- Restore only objects this feature previously changed, then reapply the
     -- current override table. This makes Reset and repeated Apply reliable.
+    for object, animation in pairs(skinUiAnimatedImages) do
+        pcall(function()
+            if object and object.Parent then
+                object.Rotation = animation.Rotation
+                object.ImageTransparency = animation.Transparency
+                object.Position = animation.Position
+            end
+        end)
+        skinUiAnimatedImages[object] = nil
+    end
     for object, original in pairs(skinUiOriginals) do
         pcall(function()
             if original.AppliedText and object:IsA("TextLabel") or original.AppliedText and object:IsA("TextButton") or original.AppliedText and object:IsA("TextBox") then
@@ -60271,13 +60392,16 @@ local function scanRivalsSkinVisuals()
         for _, originalName in ipairs(names) do
             local byWeapon = skinVisualOverrides[weapon]
             local override = type(byWeapon) == "table" and byWeapon[originalName] or nil
-            if type(override) == "table" and (override.Name or override.Image) then
+            if type(override) == "table" and (override.Name or override.Image or (override.AnimationMode and override.AnimationMode ~= "None")) then
                 local record = {
                     Weapon = weapon,
                     Original = originalName,
                     Display = type(override.Name) == "string" and override.Name ~= "" and override.Name or originalName,
                     OriginalImage = tostring(override.OriginalImage or ""),
                     OriginalImage2 = tostring(override.OriginalImage2 or ""),
+                    AdditionalOriginalImages = type(override.AdditionalOriginalImages) == "table" and override.AdditionalOriginalImages or {},
+                    AnimationMode = tostring(override.AnimationMode or "None"),
+                    AnimationSpeed = tonumber(override.AnimationSpeed) or 1,
                     DefaultOriginalImage = tostring(fn37(originalName) or ""),
                     NewImage = override.Image,
                 }
@@ -60306,7 +60430,8 @@ local function scanRivalsSkinVisuals()
                     if type(skins) == "table" then
                         for _, entry in pairs(skins) do
                             if type(entry) == "table" and current ~= "" and
-                                (current == entry.OriginalImage or current == entry.OriginalImage2) then
+                                (current == entry.OriginalImage or current == entry.OriginalImage2
+                                or (type(entry.AdditionalOriginalImages) == "table" and table.find(entry.AdditionalOriginalImages, current))) then
                                 queueRivalsSkinVisualScan()
                                 return
                             end
@@ -60319,17 +60444,19 @@ local function scanRivalsSkinVisuals()
         if isText or isImage then
             for _, records in pairs(recordsByName) do
                 for _, record in ipairs(records) do
-                    local explicitImageMatch = isImage and record.NewImage ~= nil and (
+                    local originalAssetMatch = isImage and (
                         (record.OriginalImage ~= "" and object.Image == record.OriginalImage)
                         or (record.OriginalImage2 ~= "" and object.Image == record.OriginalImage2)
+                        or table.find(record.AdditionalOriginalImages, object.Image) ~= nil
                     )
+                    local explicitImageMatch = originalAssetMatch and record.NewImage ~= nil
                     local matchesValue = isText and (object.Text == record.Original or object.Text == record.Display)
-                        or isImage and record.NewImage ~= nil
-                            and (explicitImageMatch or object.Image == record.DefaultOriginalImage)
+                        or isImage and (record.NewImage ~= nil or record.AnimationMode ~= "None")
+                            and (originalAssetMatch or object.Image == record.DefaultOriginalImage)
                     -- User-entered original IDs are exact matches, so apply them
                     -- anywhere in the player's HUD (including the bottom-right
                     -- quick-utility slot), not only inside skin catalog rows.
-                    if matchesValue and (explicitImageMatch or skinUiRecordMatches(object, record)) then
+                    if matchesValue and (originalAssetMatch or explicitImageMatch or skinUiRecordMatches(object, record)) then
                         if isText and record.Display ~= record.Original then
                             local original = skinUiOriginals[object]
                             if not original then
@@ -60346,6 +60473,9 @@ local function scanRivalsSkinVisuals()
                             end
                             object.Image = record.NewImage
                             original.AppliedImage = record.NewImage
+                        end
+                        if isImage and record.AnimationMode ~= "None" and originalAssetMatch then
+                            skinUiAnimateImage(object, record.AnimationMode, record.AnimationSpeed)
                         end
                     end
                 end
