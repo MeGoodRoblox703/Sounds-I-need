@@ -60794,18 +60794,42 @@ if not _skinAnimHookInstalled then
                     local args = table.pack(...)
                     local animationObject = args[1]
                     if typeof(animationObject) == "Instance" and animationObject:IsA("Animation") then
-                        local replacementId = getSkinModelAnimationReplacement(animationObject.AnimationId)
-                        if replacementId and replacementId ~= normalizeModelAnimationId(animationObject.AnimationId) then
-                            local originalId = animationObject.AnimationId
-                            local changed = pcall(function() animationObject.AnimationId = replacementId end)
-                            if changed then
+                        local originalAnimationId = animationObject.AnimationId
+                        local normalizedOriginal = normalizeModelAnimationId(originalAnimationId)
+                        local replacementId = getSkinModelAnimationReplacement(originalAnimationId)
+
+                        if replacementId and replacementId ~= normalizedOriginal then
+                            -- Use a separate Animation instance. Changing the
+                            -- game's shared Animation briefly can be too late
+                            -- for the engine's load request or affect other callers.
+                            local replacementAnimation
+                            local cloneOk = pcall(function()
+                                replacementAnimation = Instance.new("Animation")
+                                replacementAnimation.Name = animationObject.Name .. "_KiciaReplacement"
+                                replacementAnimation.AnimationId = replacementId
+                            end)
+
+                            if cloneOk and replacementAnimation then
+                                args[1] = replacementAnimation
                                 local callOk, results = pcall(function()
                                     return table.pack(_skinAnimOldNamecall(self, table.unpack(args, 1, args.n)))
                                 end)
-                                pcall(function() animationObject.AnimationId = originalId end)
-                                if not callOk then error(results) end
+                                pcall(function() replacementAnimation:Destroy() end)
+
+                                if not callOk then
+                                    warn("[Kicia] Animation replacement failed: " ..
+                                        tostring(normalizedOriginal) .. " -> " .. tostring(replacementId) ..
+                                        " (" .. tostring(results) .. ")")
+                                    error(results)
+                                end
                                 return table.unpack(results, 1, results.n)
                             end
+
+                            if replacementAnimation then
+                                pcall(function() replacementAnimation:Destroy() end)
+                            end
+                            warn("[Kicia] Could not create replacement Animation for " ..
+                                tostring(normalizedOriginal))
                         end
                     end
                 end
