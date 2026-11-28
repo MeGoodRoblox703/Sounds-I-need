@@ -60026,6 +60026,137 @@ skinEditReset:OnClick(function()
     skinEditStatus:SetLabel("Reset the local display override for " .. originalName .. ".")
 end)
 
+
+-- Live Rivals skin-selector display bridge.
+-- Updates visible client-side skin name labels and matching catalog icons.
+-- This does not change the equipped cosmetic or server-side inventory.
+local liveSkinGuiOriginals = setmetatable({}, { __mode = "k" })
+
+local function getSkinOverride(weaponName, realName)
+    local byWeapon = skinVisualOverrides[weaponName]
+    local override = type(byWeapon) == "table" and byWeapon[realName] or nil
+    if type(override) == "table" then
+        return override
+    end
+    return nil
+end
+
+local function getOriginalGuiValue(object, property)
+    local state = liveSkinGuiOriginals[object]
+    if not state then
+        state = {}
+        liveSkinGuiOriginals[object] = state
+    end
+    if state[property] == nil then
+        local ok, value = pcall(function()
+            return object[property]
+        end)
+        if ok then
+            state[property] = value
+        end
+    end
+    return state[property]
+end
+
+local function updateLiveSkinSelector()
+    local playerGui = localPlayer:FindFirstChildOfClass("PlayerGui")
+    if not playerGui then
+        return
+    end
+
+    local namesByDisplay = {}
+    for weaponName, byWeapon in pairs(skinVisualOverrides) do
+        if type(byWeapon) == "table" then
+            for realName, override in pairs(byWeapon) do
+                if type(override) == "table" then
+                    local displayName = type(override.Name) == "string" and
+                        override.Name ~= "" and override.Name or realName
+                    namesByDisplay[displayName] = {
+                        Weapon = weaponName,
+                        RealName = realName,
+                        Override = override,
+                    }
+                end
+            end
+        end
+    end
+
+    for _, object in ipairs(playerGui:GetDescendants()) do
+        if object:IsA("TextLabel") or object:IsA("TextButton") then
+            local originalText = getOriginalGuiValue(object, "Text")
+            if type(originalText) == "string" then
+                local match
+                for weaponName, byWeapon in pairs(skinVisualOverrides) do
+                    if type(byWeapon) == "table" then
+                        for realName, override in pairs(byWeapon) do
+                            if type(override) == "table" then
+                                local displayName = type(override.Name) == "string" and
+                                    override.Name ~= "" and override.Name or realName
+                                if originalText == realName or originalText == displayName then
+                                    match = {
+                                        RealName = realName,
+                                        DisplayName = displayName,
+                                        Override = override,
+                                    }
+                                    break
+                                end
+                            end
+                        end
+                    end
+                    if match then break end
+                end
+
+                if match then
+                    pcall(function()
+                        object.Text = match.DisplayName
+                    end)
+
+                    local originalIcon = fn37(match.RealName)
+                    local replacementIcon = match.Override.Image
+                    if type(replacementIcon) == "string" and replacementIcon ~= "" then
+                        local ancestor = object.Parent
+                        for _ = 1, 6 do
+                            if not ancestor then break end
+                            local candidates = {}
+                            for _, child in ipairs(ancestor:GetDescendants()) do
+                                if (child:IsA("ImageLabel") or child:IsA("ImageButton"))
+                                    and child.Visible then
+                                    table.insert(candidates, child)
+                                end
+                            end
+
+                            local selectedIcon
+                            for _, candidate in ipairs(candidates) do
+                                local oldImage = getOriginalGuiValue(candidate, "Image")
+                                if oldImage == originalIcon then
+                                    selectedIcon = candidate
+                                    break
+                                end
+                            end
+                            if not selectedIcon and #candidates == 1 then
+                                selectedIcon = candidates[1]
+                            end
+                            if selectedIcon then
+                                pcall(function()
+                                    selectedIcon.Image = replacementIcon
+                                end)
+                                break
+                            end
+                            ancestor = ancestor.Parent
+                        end
+                    end
+                end
+            end
+        end
+    end
+end
+
+task.spawn(function()
+    while task.wait(0.35) do
+        pcall(updateLiveSkinSelector)
+    end
+end)
+
 v134 = v123:AddTextBox({ Label = "Search Skins" })
 v135 = v123:AddSkinChanger({ HeightMode = "Fill", State = "Loading" })
 local v136 = v126:AddTextBox({ Label = "Search Wraps" })
