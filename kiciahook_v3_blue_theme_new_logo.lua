@@ -12162,20 +12162,9 @@ activePage:_SetViewport(n44, n38)
 activeBody = activePage._view.Body
 end
 
--- Clamp the current scroll offset whenever the menu content or viewport size
--- changes. This prevents the view from getting stuck past the bottom after
--- opening a long editor, switching pages, resizing, or closing a section.
-if activeBody ~= nil then
-    activeBody.ScrollingDirection = Enum.ScrollingDirection.Y
-    activeBody.ElasticBehavior = Enum.ElasticBehavior.Never
-    local maxCanvasY = math.max(0, n38 - n44)
-    local currentCanvas = activeBody.CanvasPosition
-    if currentCanvas.Y > maxCanvasY then
-        activeBody.CanvasPosition = Vector2.new(0, maxCanvasY)
-    elseif currentCanvas.X ~= 0 then
-        activeBody.CanvasPosition = Vector2.new(0, currentCanvas.Y)
-    end
-end
+-- Let Roblox clamp CanvasPosition against its resolved AbsoluteCanvasSize.
+-- n38 is only an estimated layout height and can be temporarily stale while
+-- AutomaticSize/UIListLayout updates; clamping against it made scrolling jump up.
 end
 
 index3._SyncBounds = function(arg)
@@ -60781,6 +60770,14 @@ end
 
 local _skinAnimHookInstalled = getgenv().KiciaSkinModelAnimationHookInstalled == true
 local _skinAnimOldNamecall
+-- Keep replacement Animation instances alive because Roblox may resolve the
+-- animation asset asynchronously after LoadAnimation returns.
+local _skinAnimReplacementObjects = getgenv().KiciaSkinAnimReplacementObjects
+if type(_skinAnimReplacementObjects) ~= "table" then
+    _skinAnimReplacementObjects = {}
+    getgenv().KiciaSkinAnimReplacementObjects = _skinAnimReplacementObjects
+end
+
 if not _skinAnimHookInstalled then
     local hookmeta = K.fn("hookmetamethod")
     local getnamecall = K.fn("getnamecallmethod")
@@ -60794,42 +60791,30 @@ if not _skinAnimHookInstalled then
                     local args = table.pack(...)
                     local animationObject = args[1]
                     if typeof(animationObject) == "Instance" and animationObject:IsA("Animation") then
-                        local originalAnimationId = animationObject.AnimationId
-                        local normalizedOriginal = normalizeModelAnimationId(originalAnimationId)
-                        local replacementId = getSkinModelAnimationReplacement(originalAnimationId)
-
-                        if replacementId and replacementId ~= normalizedOriginal then
-                            -- Use a separate Animation instance. Changing the
-                            -- game's shared Animation briefly can be too late
-                            -- for the engine's load request or affect other callers.
-                            local replacementAnimation
-                            local cloneOk = pcall(function()
-                                replacementAnimation = Instance.new("Animation")
-                                replacementAnimation.Name = animationObject.Name .. "_KiciaReplacement"
-                                replacementAnimation.AnimationId = replacementId
+                        local sourceId = animationObject.AnimationId
+                        local normalizedSourceId = normalizeModelAnimationId(sourceId)
+                        local replacementId = getSkinModelAnimationReplacement(sourceId)
+                        if replacementId and replacementId ~= normalizedSourceId then
+                            local cloneOk, replacementAnimation = pcall(function()
+                                local clone = Instance.new("Animation")
+                                clone.Name = animationObject.Name .. "_KiciaReplacement"
+                                clone.AnimationId = replacementId
+                                clone.Parent = animationObject.Parent
+                                return clone
                             end)
-
                             if cloneOk and replacementAnimation then
+                                table.insert(_skinAnimReplacementObjects, replacementAnimation)
                                 args[1] = replacementAnimation
                                 local callOk, results = pcall(function()
                                     return table.pack(_skinAnimOldNamecall(self, table.unpack(args, 1, args.n)))
                                 end)
-                                pcall(function() replacementAnimation:Destroy() end)
-
-                                if not callOk then
-                                    warn("[Kicia] Animation replacement failed: " ..
-                                        tostring(normalizedOriginal) .. " -> " .. tostring(replacementId) ..
-                                        " (" .. tostring(results) .. ")")
-                                    error(results)
+                                if callOk then
+                                    return table.unpack(results, 1, results.n)
                                 end
-                                return table.unpack(results, 1, results.n)
+                                warn("[Kicia] Replacement LoadAnimation failed: " .. tostring(results))
+                            else
+                                warn("[Kicia] Could not create replacement Animation: " .. tostring(replacementAnimation))
                             end
-
-                            if replacementAnimation then
-                                pcall(function() replacementAnimation:Destroy() end)
-                            end
-                            warn("[Kicia] Could not create replacement Animation for " ..
-                                tostring(normalizedOriginal))
                         end
                     end
                 end
@@ -60846,7 +60831,6 @@ if not _skinAnimHookInstalled then
         warn("[Kicia] Executor lacks hookmetamethod/getnamecallmethod; model animation replacement is saved but cannot run here.")
     end
 end
-
 
 v134 = v123:AddTextBox({ Label = "Search Skins" })
 v135 = v123:AddSkinChanger({ HeightMode = "Fill", State = "Loading" })
