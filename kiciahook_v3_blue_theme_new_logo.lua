@@ -60159,6 +60159,7 @@ end)
 -- skin/cosmetic/weapon row, or in a row containing both the skin name and its
 -- original catalog icon. Profile, kill-feed, chat, and notifications are left alone.
 local skinUiOriginals = setmetatable({}, { __mode = "k" })
+local skinUiImageWatch = setmetatable({}, { __mode = "k" })
 local skinUiScanQueued = false
 local skinUiConnections = {}
 
@@ -60295,15 +60296,40 @@ local function scanRivalsSkinVisuals()
     for _, object in ipairs(playerGui:GetDescendants()) do
         local isText = object:IsA("TextLabel") or object:IsA("TextButton") or object:IsA("TextBox")
         local isImage = object:IsA("ImageLabel") or object:IsA("ImageButton")
+
+        -- Watch HUD image slots too: some of them are created before their Image
+        -- property is assigned, so a one-time DescendantAdded scan can miss them.
+        if isImage and not skinUiImageWatch[object] then
+            skinUiImageWatch[object] = object:GetPropertyChangedSignal("Image"):Connect(function()
+                local current = tostring(object.Image or "")
+                for _, skins in pairs(skinVisualOverrides) do
+                    if type(skins) == "table" then
+                        for _, entry in pairs(skins) do
+                            if type(entry) == "table" and current ~= "" and
+                                (current == entry.OriginalImage or current == entry.OriginalImage2) then
+                                queueRivalsSkinVisualScan()
+                                return
+                            end
+                        end
+                    end
+                end
+            end)
+        end
+
         if isText or isImage then
             for _, records in pairs(recordsByName) do
                 for _, record in ipairs(records) do
+                    local explicitImageMatch = isImage and record.NewImage ~= nil and (
+                        (record.OriginalImage ~= "" and object.Image == record.OriginalImage)
+                        or (record.OriginalImage2 ~= "" and object.Image == record.OriginalImage2)
+                    )
                     local matchesValue = isText and (object.Text == record.Original or object.Text == record.Display)
                         or isImage and record.NewImage ~= nil
-                            and (object.Image == record.OriginalImage
-                                or object.Image == record.OriginalImage2
-                                or object.Image == record.DefaultOriginalImage)
-                    if matchesValue and skinUiRecordMatches(object, record) then
+                            and (explicitImageMatch or object.Image == record.DefaultOriginalImage)
+                    -- User-entered original IDs are exact matches, so apply them
+                    -- anywhere in the player's HUD (including the bottom-right
+                    -- quick-utility slot), not only inside skin catalog rows.
+                    if matchesValue and (explicitImageMatch or skinUiRecordMatches(object, record)) then
                         if isText and record.Display ~= record.Original then
                             local original = skinUiOriginals[object]
                             if not original then
