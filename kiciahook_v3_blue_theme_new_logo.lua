@@ -59944,9 +59944,11 @@ local skinEditReset = skinEditSection:AddButton({
     Label = "Reset This Skin",
 })
 local skinEditStatus = skinEditSection:AddLabel({
-    Label = "Local catalog-only edits. Original skin selection is preserved.",
+    Label = "Local Rivals UI + catalog display edits. Original skin selection is preserved.",
     TextColor = Color3.fromRGB(105, 190, 255),
 })
+
+local queueRivalsSkinVisualScan
 
 local function normalizeSkinImage(value)
     value = tostring(value or ""):match("^%s*(.-)%s*$")
@@ -60005,6 +60007,7 @@ skinEditApply:OnClick(function()
         fn50(v135, v134.Value, tbl22, false)
         fn52()
     end
+    queueRivalsSkinVisualScan()
     skinEditStatus:SetLabel("Applied locally to " .. weaponName .. " / " .. originalName .. ".")
 end)
 
@@ -60027,16 +60030,203 @@ skinEditReset:OnClick(function()
         fn50(v135, v134.Value, tbl22, false)
         fn52()
     end
+    queueRivalsSkinVisualScan()
     skinEditStatus:SetLabel("Reset the local display override for " .. originalName .. ".")
 end)
 
 
--- SAFETY FIX:
--- Removed the broad PlayerGui scan that changed every matching text/image
--- across the entire game. That scan could overwrite profile, kill-feed,
--- notification, and selector UI elements. Skin overrides remain limited to
--- the Kicia skin catalog until the actual Rivals selector can be targeted
--- through its own UI hierarchy without touching unrelated screens.
+-- Apply display-only overrides to Rivals skin UI rows as well as this catalog.
+-- This is deliberately row-scoped: a matching name/icon must appear in a
+-- skin/cosmetic/weapon row, or in a row containing both the skin name and its
+-- original catalog icon. Profile, kill-feed, chat, and notifications are left alone.
+local skinUiOriginals = setmetatable({}, { __mode = "k" })
+local skinUiScanQueued = false
+local skinUiConnections = {}
+
+local function skinUiLower(value)
+    return tostring(value or ""):lower()
+end
+
+local function skinUiIsRelevantContainer(instance)
+    local cursor = instance
+    for _ = 1, 6 do
+        if not cursor then break end
+        local name = skinUiLower(cursor.Name)
+        if name:find("skin", 1, true) or name:find("cosmetic", 1, true)
+            or name:find("weapon", 1, true) or name:find("loadout", 1, true)
+            or name:find("inventory", 1, true) or name:find("armory", 1, true)
+            or name:find("equip", 1, true) or name:find("inspect", 1, true)
+            or name:find("shop", 1, true) then
+            return true
+        end
+        cursor = cursor.Parent
+    end
+    return false
+end
+
+local function skinUiCollectRowEvidence(root, record)
+    local hasName, hasImage = false, false
+    local function inspect(node)
+        if node:IsA("TextLabel") or node:IsA("TextButton") or node:IsA("TextBox") then
+            local value = tostring(node.Text or "")
+            if value == record.Original or value == record.Display then
+                hasName = true
+            end
+        elseif node:IsA("ImageLabel") or node:IsA("ImageButton") then
+            if tostring(node.Image or "") == record.OriginalImage then
+                hasImage = true
+            end
+        end
+    end
+    inspect(root)
+    local count = 0
+    for _, child in ipairs(root:GetDescendants()) do
+        count = count + 1
+        if count > 80 then break end
+        inspect(child)
+        if hasName and hasImage then break end
+    end
+    return hasName, hasImage
+end
+
+local function skinUiRecordMatches(instance, record)
+    local cursor = instance
+    for _ = 1, 5 do
+        if not cursor then break end
+        if cursor:IsA("GuiObject") then
+            local hasName, hasImage = skinUiCollectRowEvidence(cursor, record)
+            if (hasName and hasImage) or skinUiIsRelevantContainer(cursor) then
+                local context = " " .. skinUiLower(cursor.Name) .. " "
+                local parent = cursor.Parent
+                for _ = 1, 4 do
+                    if not parent then break end
+                    context = context .. " " .. skinUiLower(parent.Name) .. " "
+                    if parent:IsA("GuiObject") then
+                        for _, item in ipairs(parent:GetChildren()) do
+                            if item:IsA("TextLabel") or item:IsA("TextButton") then
+                                context = context .. " " .. skinUiLower(item.Text) .. " "
+                            end
+                        end
+                    end
+                    parent = parent.Parent
+                end
+                -- If multiple weapons use the same skin name, require the
+                -- weapon name to be visible in the row/container context.
+                if record.Ambiguous and not context:find(skinUiLower(record.Weapon), 1, true) then
+                    return false
+                end
+                return true
+            end
+        end
+        cursor = cursor.Parent
+    end
+    return false
+end
+
+local function scanRivalsSkinVisuals()
+    local players = game:GetService("Players")
+    local player = players.LocalPlayer
+    local playerGui = player and player:FindFirstChildOfClass("PlayerGui")
+    if not playerGui then return end
+
+    -- Restore only objects this feature previously changed, then reapply the
+    -- current override table. This makes Reset and repeated Apply reliable.
+    for object, original in pairs(skinUiOriginals) do
+        pcall(function()
+            if original.AppliedText and object:IsA("TextLabel") or original.AppliedText and object:IsA("TextButton") or original.AppliedText and object:IsA("TextBox") then
+                if object.Text == original.AppliedText then object.Text = original.Text end
+            end
+            if original.AppliedImage and (object:IsA("ImageLabel") or object:IsA("ImageButton")) then
+                if object.Image == original.AppliedImage then object.Image = original.Image end
+            end
+        end)
+        skinUiOriginals[object] = nil
+    end
+
+    local recordsByName = {}
+    for _, weapon in ipairs(v118) do
+        local names = fn42(weapon)
+        for _, originalName in ipairs(names) do
+            local byWeapon = skinVisualOverrides[weapon]
+            local override = type(byWeapon) == "table" and byWeapon[originalName] or nil
+            if type(override) == "table" and (override.Name or override.Image) then
+                local record = {
+                    Weapon = weapon,
+                    Original = originalName,
+                    Display = type(override.Name) == "string" and override.Name ~= "" and override.Name or originalName,
+                    OriginalImage = tostring(fn37(originalName) or ""),
+                    NewImage = override.Image,
+                }
+                recordsByName[originalName] = recordsByName[originalName] or {}
+                table.insert(recordsByName[originalName], record)
+            end
+        end
+    end
+
+    for _, records in pairs(recordsByName) do
+        for _, record in ipairs(records) do
+            record.Ambiguous = #records > 1
+        end
+    end
+
+    for _, object in ipairs(playerGui:GetDescendants()) do
+        local isText = object:IsA("TextLabel") or object:IsA("TextButton") or object:IsA("TextBox")
+        local isImage = object:IsA("ImageLabel") or object:IsA("ImageButton")
+        if isText or isImage then
+            for _, records in pairs(recordsByName) do
+                for _, record in ipairs(records) do
+                    local matchesValue = isText and (object.Text == record.Original or object.Text == record.Display)
+                        or isImage and record.NewImage ~= nil and object.Image == record.OriginalImage
+                    if matchesValue and skinUiRecordMatches(object, record) then
+                        if isText and record.Display ~= record.Original then
+                            local original = skinUiOriginals[object]
+                            if not original then
+                                original = { Text = object.Text }
+                                skinUiOriginals[object] = original
+                            end
+                            object.Text = record.Display
+                            original.AppliedText = record.Display
+                        elseif isImage and record.NewImage then
+                            local original = skinUiOriginals[object]
+                            if not original then
+                                original = { Image = object.Image }
+                                skinUiOriginals[object] = original
+                            end
+                            object.Image = record.NewImage
+                            original.AppliedImage = record.NewImage
+                        end
+                    end
+                end
+            end
+        end
+    end
+end
+
+queueRivalsSkinVisualScan = function()
+    if skinUiScanQueued then return end
+    skinUiScanQueued = true
+    task.defer(function()
+        task.wait(0.12)
+        skinUiScanQueued = false
+        pcall(scanRivalsSkinVisuals)
+    end)
+end
+
+local function startRivalsSkinVisualTracking()
+    local player = game:GetService("Players").LocalPlayer
+    local playerGui = player and player:FindFirstChildOfClass("PlayerGui")
+    if not playerGui then return end
+    if skinUiConnections.DescendantAdded then return end
+    skinUiConnections.DescendantAdded = playerGui.DescendantAdded:Connect(queueRivalsSkinVisualScan)
+    queueRivalsSkinVisualScan()
+end
+
+task.spawn(function()
+    local player = game:GetService("Players").LocalPlayer
+    if not player then return end
+    local playerGui = player:FindFirstChildOfClass("PlayerGui") or player:WaitForChild("PlayerGui", 20)
+    if playerGui then startRivalsSkinVisualTracking() end
+end)
 
 
 v134 = v123:AddTextBox({ Label = "Search Skins" })
