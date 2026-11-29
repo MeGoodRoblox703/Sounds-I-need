@@ -11140,10 +11140,13 @@ scrollingFrame.BackgroundTransparency = 1
 scrollingFrame.BorderSizePixel = 0
 scrollingFrame.Active = true
 scrollingFrame.CanvasSize = UDim2.fromOffset(0, 0)
-scrollingFrame.ScrollBarImageTransparency = 0.35
+scrollingFrame.ScrollBarImageTransparency = 0.25
 scrollingFrame.ScrollBarThickness = 0
 scrollingFrame.Selectable = false
 scrollingFrame.ScrollingDirection = Enum.ScrollingDirection.Y
+-- Keep menu scrolling vertical and predictable: no elastic overscroll bounce.
+scrollingFrame.ElasticBehavior = Enum.ElasticBehavior.Never
+scrollingFrame.ClipsDescendants = true
 arg:Bind(scrollingFrame, "ScrollBarImageColor3", "Accent")
 scrollingFrame.Parent = canvasGroup
 return { Group = canvasGroup, Body = scrollingFrame, Fade = { Tweening = false } }
@@ -12149,12 +12152,19 @@ end
 
 arg:_SetBodyHeight(n44, arg2 == true)
 
+local activeBody
 if activePage == nil then
-arg._hubView.Body.CanvasSize = UDim2.fromOffset(0, n38)
-arg._hubView.Body.ScrollBarThickness = n38 > n44 + v86[101] and v86[26] or 0
+activeBody = arg._hubView.Body
+activeBody.CanvasSize = UDim2.fromOffset(0, n38)
+activeBody.ScrollBarThickness = n38 > n44 + v86[101] and v86[26] or 0
 else
 activePage:_SetViewport(n44, n38)
+activeBody = activePage._view.Body
 end
+
+-- Let Roblox clamp CanvasPosition against its resolved AbsoluteCanvasSize.
+-- n38 is only an estimated layout height and can be temporarily stale while
+-- AutomaticSize/UIListLayout updates; clamping against it made scrolling jump up.
 end
 
 index3._SyncBounds = function(arg)
@@ -59606,6 +59616,150 @@ local tbl18 = {
 
 local tbl19 = { Unselected = true, None = v86[34], Random = true }
 
+-- Local-only display overrides for existing weapon skins.
+-- These change the names/icons shown in this script's catalog; they do not
+-- modify official game assets, inventory data, or what other players see.
+local skinVisualOverrides = getgenv().KiciaSkinVisualOverrides
+if type(skinVisualOverrides) ~= "table" then
+    skinVisualOverrides = {}
+    getgenv().KiciaSkinVisualOverrides = skinVisualOverrides
+end
+
+-- Persistent local storage for the skin editor. Overrides are loaded on startup
+-- and written after every Apply / Reset, with a manual Save button as backup.
+local skinOverrideSavePath = "kiciahook/rivals_v3/cosmetics/states/skin_visual_overrides.json"
+local function saveSkinVisualOverrides()
+    local writefile = K.fn("writefile")
+    if not writefile then
+        return false, "This executor does not provide writefile."
+    end
+
+    local payload = {}
+    for weaponName, skins in pairs(skinVisualOverrides) do
+        if type(weaponName) == "string" and type(skins) == "table" then
+            local cleanSkins = {}
+            for originalName, entry in pairs(skins) do
+                if type(originalName) == "string" and type(entry) == "table" then
+                    local clean = {}
+                    for _, key in ipairs({ "Name", "Image", "OriginalImage", "OriginalImage2", "AnimationMode" }) do
+                        if type(entry[key]) == "string" and entry[key] ~= "" then
+                            clean[key] = entry[key]
+                        end
+                    end
+                    if type(entry.AnimationSpeed) == "number" then clean.AnimationSpeed = math.clamp(entry.AnimationSpeed, 0.1, 5) end
+                    if type(entry.AdditionalOriginalImages) == "table" then
+                        clean.AdditionalOriginalImages = {}
+                        for _, assetId in ipairs(entry.AdditionalOriginalImages) do
+                            if type(assetId) == "string" and assetId ~= "" then table.insert(clean.AdditionalOriginalImages, assetId) end
+                        end
+                    end
+                    if type(entry.ModelAnimations) == "table" then
+                        clean.ModelAnimations = {}
+                        for _, pair in ipairs(entry.ModelAnimations) do
+                            if type(pair) == "table" and type(pair.OriginalId) == "string"
+                                and type(pair.ReplacementId) == "string" and pair.OriginalId ~= ""
+                                and pair.ReplacementId ~= "" then
+                                table.insert(clean.ModelAnimations, {
+                                    OriginalId = pair.OriginalId,
+                                    ReplacementId = pair.ReplacementId,
+                                })
+                            end
+                        end
+                    end
+                    if next(clean) ~= nil then cleanSkins[originalName] = clean end
+                end
+            end
+            if next(cleanSkins) ~= nil then payload[weaponName] = cleanSkins end
+        end
+    end
+
+    local okEncode, encoded = pcall(function()
+        return _HttpService:JSONEncode(payload)
+    end)
+    if not okEncode then return false, "Could not encode skin overrides." end
+
+    local okWrite, err = pcall(writefile, skinOverrideSavePath, encoded)
+    if not okWrite then return false, tostring(err) end
+    return true
+end
+
+local function loadSkinVisualOverrides()
+    local readfile = K.fn("readfile")
+    local isfile = K.fn("isfile")
+    if not readfile or not isfile then return false end
+    local okExists, exists = pcall(isfile, skinOverrideSavePath)
+    if not okExists or not exists then return false end
+    local okRead, contents = pcall(readfile, skinOverrideSavePath)
+    if not okRead or type(contents) ~= "string" then return false end
+    local okDecode, decoded = pcall(function()
+        return _HttpService:JSONDecode(contents)
+    end)
+    if not okDecode or type(decoded) ~= "table" then return false end
+
+    for weaponName, skins in pairs(decoded) do
+        if type(weaponName) == "string" and type(skins) == "table" then
+            skinVisualOverrides[weaponName] = skinVisualOverrides[weaponName] or {}
+            for originalName, entry in pairs(skins) do
+                if type(originalName) == "string" and type(entry) == "table" then
+                    local clean = {}
+                    for _, key in ipairs({ "Name", "Image", "OriginalImage", "OriginalImage2", "AnimationMode" }) do
+                        if type(entry[key]) == "string" and entry[key] ~= "" then
+                            clean[key] = entry[key]
+                        end
+                    end
+                    if type(entry.AnimationSpeed) == "number" then clean.AnimationSpeed = math.clamp(entry.AnimationSpeed, 0.1, 5) end
+                    if type(entry.AdditionalOriginalImages) == "table" then
+                        clean.AdditionalOriginalImages = {}
+                        for _, assetId in ipairs(entry.AdditionalOriginalImages) do
+                            if type(assetId) == "string" and assetId ~= "" then table.insert(clean.AdditionalOriginalImages, assetId) end
+                        end
+                    end
+                    if type(entry.ModelAnimations) == "table" then
+                        clean.ModelAnimations = {}
+                        for _, pair in ipairs(entry.ModelAnimations) do
+                            if type(pair) == "table" and type(pair.OriginalId) == "string"
+                                and type(pair.ReplacementId) == "string" and pair.OriginalId ~= ""
+                                and pair.ReplacementId ~= "" then
+                                table.insert(clean.ModelAnimations, {
+                                    OriginalId = pair.OriginalId,
+                                    ReplacementId = pair.ReplacementId,
+                                })
+                            end
+                        end
+                    end
+                    if next(clean) ~= nil then
+                        skinVisualOverrides[weaponName][originalName] = clean
+                    end
+                end
+            end
+        end
+    end
+    getgenv().KiciaSkinVisualOverrides = skinVisualOverrides
+    return true
+end
+
+loadSkinVisualOverrides()
+
+local function skinDisplayName(weaponName, realName)
+    local byWeapon = skinVisualOverrides[weaponName]
+    local override = type(byWeapon) == "table" and byWeapon[realName] or nil
+    return type(override) == "table" and
+        (type(override.Name) == "string" and override.Name ~= "" and override.Name or realName)
+        or realName
+end
+
+local function skinRealName(weaponName, shownName)
+    local byWeapon = skinVisualOverrides[weaponName]
+    if type(byWeapon) == "table" then
+        for realName, override in pairs(byWeapon) do
+            if type(override) == "table" and override.Name == shownName then
+                return realName
+            end
+        end
+    end
+    return shownName
+end
+
 local function fn40(arg)
 if arg == "" then
 return nil
@@ -59619,11 +59773,31 @@ return v119(arg3, arg) ~= nil
 end
 end
 
-local function fn41(arg, arg2)
+local function fn41(arg, arg2, weaponName)
 local v121 = table.clone(tbl18)
 
 for _, v122 in arg, nil, nil do
-table.insert(v121, { Name = v122, Image = fn37(v122), Render = arg2 and arg2(v122) })
+    local image = fn37(v122)
+    local shownName = v122
+
+    if weaponName ~= nil then
+        local byWeapon = skinVisualOverrides[weaponName]
+        local override = type(byWeapon) == "table" and byWeapon[v122] or nil
+        if type(override) == "table" then
+            if type(override.Name) == "string" and override.Name ~= "" then
+                shownName = override.Name
+            end
+            if type(override.Image) == "string" and override.Image ~= "" then
+                image = override.Image
+            end
+        end
+    end
+
+    table.insert(v121, {
+        Name = shownName,
+        Image = image,
+        Render = arg2 and arg2(v122),
+    })
 end
 
 return v121
@@ -59869,8 +60043,862 @@ fn49(v122)
 fn49(v125)
 fn49(v128)
 fn49(v132)
-local v134 = v123:AddTextBox({ Label = "Search Skins" })
-local v135 = v123:AddSkinChanger({ HeightMode = "Fill", State = "Loading" })
+local fn50, fn52, v134, v135, tbl22
+local skinEditSection = v121:AddSection({ Title = "Skin Name / Icon Editor", Side = "right" })
+local skinEditWeapon = skinEditSection:AddTextBox({
+    Label = "Weapon Name (exact)",
+    Placeholder = "Example: AR",
+})
+local skinEditOriginal = skinEditSection:AddTextBox({
+    Label = "Existing Skin Name (exact)",
+    Placeholder = "Enter the original catalog skin name",
+})
+local skinEditDisplay = skinEditSection:AddTextBox({
+    Label = "New Display Name",
+    Placeholder = "Leave blank to keep the original name",
+})
+local skinEditOriginalImage = skinEditSection:AddTextBox({
+    Label = "Original Skin Icon Asset ID",
+    Placeholder = "First existing icon ID",
+})
+local skinEditOriginalImage2 = skinEditSection:AddTextBox({
+    Label = "Second Original Skin Icon Asset ID",
+    Placeholder = "Optional alternate / second existing icon ID",
+})
+local skinEditImage = skinEditSection:AddTextBox({
+    Label = "New Icon Asset ID",
+    Placeholder = "Asset ID or rbxassetid://...",
+})
+local skinEditExtraImages = skinEditSection:AddTextBox({
+    Label = "Additional Original Icon IDs (comma-separated)",
+    Placeholder = "Add more original IDs for this same skin",
+})
+local skinEditAnimationMode = skinEditSection:AddTextBox({
+    Label = "Icon Animation (None / Spin / Pulse / Bounce / Shake)",
+    Placeholder = "Spin",
+})
+local skinEditAnimationSpeed = skinEditSection:AddTextBox({
+    Label = "Animation Speed (0.1 - 5)",
+    Placeholder = "1",
+})
+local skinModelAnimationHeading = skinEditSection:AddLabel({
+    Label = "MODEL ANIMATION REPLACEMENTS - add one original/replacement pair per animation",
+    TextColor = Color3.fromRGB(105, 190, 255),
+})
+-- Dynamic one-to-one model animation replacement rows. Each row has its own
+-- original animation asset ID and its own replacement animation asset ID.
+local skinModelAnimationRows = {}
+local skinModelAnimationRowCount = 0
+local function addSkinModelAnimationRow(originalValue, replacementValue)
+    skinModelAnimationRowCount += 1
+    local rowNumber = skinModelAnimationRowCount
+    local originalBox = skinEditSection:AddTextBox({
+        Label = "Model Animation " .. rowNumber .. " - Original ID",
+        Placeholder = "Original gun animation asset ID",
+    })
+    local replacementBox = skinEditSection:AddTextBox({
+        Label = "Model Animation " .. rowNumber .. " - Replacement ID",
+        Placeholder = "Unique replacement animation asset ID",
+    })
+    if originalValue then originalBox:Set(originalValue, true) end
+    if replacementValue then replacementBox:Set(replacementValue, true) end
+    table.insert(skinModelAnimationRows, { Original = originalBox, Replacement = replacementBox })
+end
+addSkinModelAnimationRow()
+local skinAddModelAnimation = skinEditSection:AddButton({
+    Label = "+ Add Another Model Animation",
+})
+skinAddModelAnimation:OnClick(function()
+    if #skinModelAnimationRows >= 30 then
+        skinEditStatus:SetLabel("Maximum of 30 model animation replacement pairs per skin.")
+        return
+    end
+    addSkinModelAnimationRow()
+    skinEditStatus:SetLabel("Added another model animation row. Give it a unique original and replacement ID.")
+end)
+
+local skinEditApply = skinEditSection:AddButton({
+    Label = "Apply Name / Icon",
+    Variant = "primary",
+})
+local skinEditReset = skinEditSection:AddButton({
+    Label = "Reset This Skin",
+})
+local skinEditSave = skinEditSection:AddButton({
+    Label = "Save All Skin Edits",
+})
+local skinEditStatus = skinEditSection:AddLabel({
+    Label = "Edit skin names and icons. Model animation replacements use original animation IDs, one replacement per row.",
+    TextColor = Color3.fromRGB(105, 190, 255),
+})
+
+local queueRivalsSkinVisualScan
+
+-- Named preset manager: each preset stores a complete snapshot of all skin edits
+-- (names, icons, extra source IDs, and per-animation replacement pairs).
+local skinPresetSavePath = "kiciahook/rivals_v3/cosmetics/states/skin_edit_presets.json"
+local skinPresetNameBox = skinEditSection:AddTextBox({
+    Label = "Preset Name",
+    Placeholder = "Example: My custom weapon skins",
+})
+local skinPresetDropdown = skinEditSection:AddDropdown({
+    Label = "Saved Skin Edit Presets",
+    Options = { "No saved presets" },
+    CloseOnSelect = true,
+})
+local skinPresetSaveButton = skinEditSection:AddButton({ Label = "Save Current Edits as Preset", Variant = "primary" })
+local skinPresetLoadButton = skinEditSection:AddButton({ Label = "Load Selected Preset" })
+local skinPresetDeleteButton = skinEditSection:AddButton({ Label = "Delete Selected Preset", Confirm = true })
+local skinEditPresets = {}
+
+local function ensureSkinPresetFolder()
+    local makefolder = K.fn("makefolder")
+    local isfolder = K.fn("isfolder")
+    if not makefolder then return end
+    for _, folder in ipairs({ "kiciahook", "kiciahook/rivals_v3", "kiciahook/rivals_v3/cosmetics", "kiciahook/rivals_v3/cosmetics/states" }) do
+        local exists = false
+        if isfolder then pcall(function() exists = isfolder(folder) end) end
+        if not exists then pcall(makefolder, folder) end
+    end
+end
+
+local function refreshSkinPresetOptions()
+    local names = {}
+    for name in pairs(skinEditPresets) do
+        if type(name) == "string" then table.insert(names, name) end
+    end
+    table.sort(names, function(a, b) return string.lower(a) < string.lower(b) end)
+    if #names == 0 then names = { "No saved presets" } end
+    pcall(function() skinPresetDropdown:SetOptions(names) end)
+end
+
+local function saveSkinEditPresets()
+    local writefile = K.fn("writefile")
+    if not writefile then return false, "This executor does not provide writefile." end
+    ensureSkinPresetFolder()
+    local okEncode, encoded = pcall(function() return _HttpService:JSONEncode(skinEditPresets) end)
+    if not okEncode then return false, "Could not encode saved presets." end
+    local okWrite, err = pcall(writefile, skinPresetSavePath, encoded)
+    if not okWrite then return false, tostring(err) end
+    return true
+end
+
+local function loadSkinEditPresets()
+    local readfile, isfile = K.fn("readfile"), K.fn("isfile")
+    if not readfile or not isfile then refreshSkinPresetOptions(); return end
+    local exists = false
+    local okExists = pcall(function() exists = isfile(skinPresetSavePath) end)
+    if not okExists or not exists then refreshSkinPresetOptions(); return end
+    local okRead, contents = pcall(readfile, skinPresetSavePath)
+    if not okRead or type(contents) ~= "string" then refreshSkinPresetOptions(); return end
+    local okDecode, decoded = pcall(function() return _HttpService:JSONDecode(contents) end)
+    if okDecode and type(decoded) == "table" then skinEditPresets = decoded end
+    refreshSkinPresetOptions()
+end
+
+local function cloneSkinPresetData(value)
+    local ok, result = pcall(function() return _HttpService:JSONDecode(_HttpService:JSONEncode(value)) end)
+    return ok and result or nil
+end
+
+loadSkinEditPresets()
+skinPresetSaveButton:OnClick(function()
+    local name = tostring(skinPresetNameBox.Value or ""):match("^%s*(.-)%s*$")
+    if name == "" then skinEditStatus:SetLabel("Enter a name for this preset first."); return end
+    if name == "No saved presets" then skinEditStatus:SetLabel("Choose a different preset name."); return end
+    local snapshot = cloneSkinPresetData(skinVisualOverrides)
+    if type(snapshot) ~= "table" then skinEditStatus:SetLabel("Could not create a preset snapshot."); return end
+    skinEditPresets[name] = snapshot
+    local saved, err = saveSkinEditPresets()
+    refreshSkinPresetOptions()
+    if saved then
+        pcall(function() skinPresetDropdown:Set(name, true) end)
+        skinEditStatus:SetLabel("Saved preset: " .. name)
+    else
+        skinEditStatus:SetLabel("Preset created for this session, but file save failed: " .. tostring(err))
+    end
+end)
+
+skinPresetLoadButton:OnClick(function()
+    local name = skinPresetDropdown.Value
+    local snapshot = type(name) == "string" and skinEditPresets[name] or nil
+    if type(snapshot) ~= "table" then skinEditStatus:SetLabel("Select a saved preset to load."); return end
+    local replacement = cloneSkinPresetData(snapshot)
+    if type(replacement) ~= "table" then skinEditStatus:SetLabel("Could not read that preset."); return end
+    for key in pairs(skinVisualOverrides) do skinVisualOverrides[key] = nil end
+    for key, value in pairs(replacement) do skinVisualOverrides[key] = value end
+    getgenv().KiciaSkinVisualOverrides = skinVisualOverrides
+    local saved, err = saveSkinVisualOverrides()
+    if type(str7) == "string" and str7 ~= "" then
+        tbl22 = fn42(str7)
+        v135:SetItems(fn41(tbl22, nil, str7), true)
+        fn50(v135, v134.Value, tbl22, false)
+        fn52()
+    end
+    if queueRivalsSkinVisualScan then queueRivalsSkinVisualScan() end
+    if saved then skinEditStatus:SetLabel("Loaded preset: " .. name .. ". All its skin edits are now active.")
+    else skinEditStatus:SetLabel("Loaded preset for this session; active edits could not be written: " .. tostring(err)) end
+end)
+
+skinPresetDeleteButton:OnClick(function()
+    local name = skinPresetDropdown.Value
+    if type(name) ~= "string" or type(skinEditPresets[name]) ~= "table" then
+        skinEditStatus:SetLabel("Select a saved preset to delete."); return
+    end
+    skinEditPresets[name] = nil
+    local saved, err = saveSkinEditPresets()
+    refreshSkinPresetOptions()
+    if saved then skinEditStatus:SetLabel("Deleted preset: " .. name)
+    else skinEditStatus:SetLabel("Removed for this session, but could not save: " .. tostring(err)) end
+end)
+
+
+local function normalizeSkinImage(value)
+    value = tostring(value or ""):match("^%s*(.-)%s*$")
+    if value == "" then return nil end
+    if value:match("^rbxassetid://%d+$") then return value end
+    if value:match("^%d+$") then return "rbxassetid://" .. value end
+    return nil
+end
+
+local function parseAdditionalSkinImages(value)
+    local result, seen = {}, {}
+    for part in tostring(value or ""):gmatch("[^,]+") do
+        local normalized = normalizeSkinImage(part)
+        if not normalized then return nil end
+        if not seen[normalized] then
+            seen[normalized] = true
+            table.insert(result, normalized)
+        end
+    end
+    return result
+end
+
+skinEditApply:OnClick(function()
+    local weaponName = tostring(skinEditWeapon.Value or ""):match("^%s*(.-)%s*$")
+    local originalName = tostring(skinEditOriginal.Value or ""):match("^%s*(.-)%s*$")
+    local displayName = tostring(skinEditDisplay.Value or ""):match("^%s*(.-)%s*$")
+    local rawOriginalImage = tostring(skinEditOriginalImage.Value or ""):match("^%s*(.-)%s*$")
+    local rawOriginalImage2 = tostring(skinEditOriginalImage2.Value or ""):match("^%s*(.-)%s*$")
+    local rawImage = tostring(skinEditImage.Value or ""):match("^%s*(.-)%s*$")
+    local rawExtraImages = tostring(skinEditExtraImages.Value or "")
+    local rawAnimationMode = tostring(skinEditAnimationMode.Value or "None"):match("^%s*(.-)%s*$")
+    local rawAnimationSpeed = tostring(skinEditAnimationSpeed.Value or "1"):match("^%s*(.-)%s*$")
+    local modelAnimations, seenOriginalAnimations, seenReplacementAnimations = {}, {}, {}
+    for rowIndex, row in ipairs(skinModelAnimationRows) do
+        local originalRaw = tostring(row.Original.Value or ""):match("^%s*(.-)%s*$")
+        local replacementRaw = tostring(row.Replacement.Value or ""):match("^%s*(.-)%s*$")
+        if originalRaw ~= "" or replacementRaw ~= "" then
+            local originalId = normalizeSkinImage(originalRaw)
+            local replacementId = normalizeSkinImage(replacementRaw)
+            if not originalId or not replacementId then
+                skinEditStatus:SetLabel("Model animation row " .. rowIndex .. " needs valid numeric original AND replacement asset IDs.")
+                return
+            end
+            if seenOriginalAnimations[originalId] then
+                skinEditStatus:SetLabel("Each original model animation ID can only appear once for this skin.")
+                return
+            end
+            if seenReplacementAnimations[replacementId] then
+                skinEditStatus:SetLabel("Each model animation must have a different replacement ID.")
+                return
+            end
+            seenOriginalAnimations[originalId] = true
+            seenReplacementAnimations[replacementId] = true
+            table.insert(modelAnimations, { OriginalId = originalId, ReplacementId = replacementId })
+        end
+    end
+
+    if weaponName == "" or originalName == "" then
+        skinEditStatus:SetLabel("Enter the exact weapon and existing skin names.")
+        return
+    end
+
+    local found = false
+    for _, existingName in ipairs(fn42(weaponName)) do
+        if existingName == originalName then
+            found = true
+            break
+        end
+    end
+    if not found then
+        skinEditStatus:SetLabel("Skin not found for that weapon. Check spelling and capitalization.")
+        return
+    end
+
+    local originalImage = normalizeSkinImage(rawOriginalImage)
+    if rawOriginalImage ~= "" and originalImage == nil then
+        skinEditStatus:SetLabel("First original icon must be a numeric asset ID or rbxassetid:// asset URL.")
+        return
+    end
+    local originalImage2 = normalizeSkinImage(rawOriginalImage2)
+    if rawOriginalImage2 ~= "" and originalImage2 == nil then
+        skinEditStatus:SetLabel("Second original icon must be a numeric asset ID or rbxassetid:// asset URL.")
+        return
+    end
+    local image = normalizeSkinImage(rawImage)
+    if rawImage ~= "" and image == nil then
+        skinEditStatus:SetLabel("New icon must be a numeric asset ID or rbxassetid:// asset URL.")
+        return
+    end
+    local extraImages = parseAdditionalSkinImages(rawExtraImages)
+    if extraImages == nil then
+        skinEditStatus:SetLabel("Additional icon IDs must be valid numeric IDs separated by commas.")
+        return
+    end
+    local animationModes = { None = true, Spin = true, Pulse = true, Bounce = true, Shake = true }
+    if rawAnimationMode == "" then rawAnimationMode = "None" end
+    if not animationModes[rawAnimationMode] then
+        skinEditStatus:SetLabel("Animation must be None, Spin, Pulse, Bounce, or Shake.")
+        return
+    end
+    local animationSpeed = tonumber(rawAnimationSpeed) or 1
+    if animationSpeed < 0.1 or animationSpeed > 5 then
+        skinEditStatus:SetLabel("Animation speed must be between 0.1 and 5.")
+        return
+    end
+    if displayName == "" and image == nil and #extraImages == 0 and rawAnimationMode == "None" and #modelAnimations == 0 then
+        skinEditStatus:SetLabel("Enter a name/icon change or at least one model animation replacement. Use Reset to remove overrides.")
+        return
+    end
+
+    skinVisualOverrides[weaponName] = skinVisualOverrides[weaponName] or {}
+    local entry = skinVisualOverrides[weaponName][originalName] or {}
+    entry.Name = displayName ~= "" and displayName or nil
+    entry.OriginalImage = originalImage
+    entry.OriginalImage2 = originalImage2
+    entry.AdditionalOriginalImages = extraImages
+    entry.AnimationMode = rawAnimationMode
+    entry.AnimationSpeed = animationSpeed
+    entry.Image = image
+    entry.ModelAnimations = modelAnimations
+    if entry.Name == nil and entry.Image == nil and entry.AnimationMode == "None"
+        and #extraImages == 0 and #modelAnimations == 0 and entry.OriginalImage == nil and entry.OriginalImage2 == nil then
+        skinVisualOverrides[weaponName][originalName] = nil
+    else
+        skinVisualOverrides[weaponName][originalName] = entry
+    end
+
+    if str7 == weaponName then
+        tbl22 = fn42(str7)
+        v135:SetItems(fn41(tbl22, nil, str7), true)
+        fn50(v135, v134.Value, tbl22, false)
+        fn52()
+    end
+    local saved, saveError = saveSkinVisualOverrides()
+    queueRivalsSkinVisualScan()
+    if saved then
+        skinEditStatus:SetLabel("Applied and saved locally: " .. weaponName .. " / " .. originalName .. " (" .. #modelAnimations .. " model animation replacements).")
+    else
+        skinEditStatus:SetLabel("Applied for this session, but could not save: " .. tostring(saveError))
+    end
+end)
+
+skinEditSave:OnClick(function()
+    local saved, saveError = saveSkinVisualOverrides()
+    if saved then
+        skinEditStatus:SetLabel("Saved all skin name / icon edits. They will load next time.")
+    else
+        skinEditStatus:SetLabel("Save failed: " .. tostring(saveError))
+    end
+end)
+
+skinEditReset:OnClick(function()
+    local weaponName = tostring(skinEditWeapon.Value or ""):match("^%s*(.-)%s*$")
+    local originalName = tostring(skinEditOriginal.Value or ""):match("^%s*(.-)%s*$")
+    if weaponName == "" or originalName == "" then
+        skinEditStatus:SetLabel("Enter the exact weapon and existing skin names first.")
+        return
+    end
+    if type(skinVisualOverrides[weaponName]) == "table" then
+        skinVisualOverrides[weaponName][originalName] = nil
+        if next(skinVisualOverrides[weaponName]) == nil then
+            skinVisualOverrides[weaponName] = nil
+        end
+    end
+    if str7 == weaponName then
+        tbl22 = fn42(str7)
+        v135:SetItems(fn41(tbl22, nil, str7), true)
+        fn50(v135, v134.Value, tbl22, false)
+        fn52()
+    end
+    local saved, saveError = saveSkinVisualOverrides()
+    queueRivalsSkinVisualScan()
+    if saved then
+        skinEditStatus:SetLabel("Reset and saved changes for " .. originalName .. ".")
+    else
+        skinEditStatus:SetLabel("Reset for this session, but could not save: " .. tostring(saveError))
+    end
+end)
+
+
+-- Apply display-only overrides to Rivals skin UI rows as well as this catalog.
+-- This is deliberately row-scoped: a matching name/icon must appear in a
+-- skin/cosmetic/weapon row, or in a row containing both the skin name and its
+-- original catalog icon. Profile, kill-feed, chat, and notifications are left alone.
+local skinUiOriginals = setmetatable({}, { __mode = "k" })
+local skinUiImageWatch = setmetatable({}, { __mode = "k" })
+local skinUiScanQueued = false
+local skinUiConnections = {}
+local skinUiAnimatedImages = setmetatable({}, { __mode = "k" })
+local skinUiAnimationConnection
+
+local function skinUiAnimateImage(imageObject, mode, speed)
+    if mode == nil or mode == "None" then
+        skinUiAnimatedImages[imageObject] = nil
+        return
+    end
+    if not skinUiAnimatedImages[imageObject] then
+        skinUiAnimatedImages[imageObject] = {
+            Rotation = imageObject.Rotation,
+            Transparency = imageObject.ImageTransparency,
+            Position = imageObject.Position,
+            Started = os.clock(),
+        }
+    end
+    local state = skinUiAnimatedImages[imageObject]
+    state.Mode = mode
+    state.Speed = math.clamp(tonumber(speed) or 1, 0.1, 5)
+    if not skinUiAnimationConnection then
+        skinUiAnimationConnection = game:GetService("RunService").RenderStepped:Connect(function()
+            local now = os.clock()
+            for target, animation in pairs(skinUiAnimatedImages) do
+                if not target or not target.Parent then
+                    skinUiAnimatedImages[target] = nil
+                else
+                    local t = (now - animation.Started) * animation.Speed
+                    local rotation = animation.Rotation
+                    local transparency = animation.Transparency
+                    local position = animation.Position
+                    if animation.Mode == "Spin" then
+                        rotation = rotation + (t * 180) % 360
+                    elseif animation.Mode == "Pulse" then
+                        transparency = math.clamp(animation.Transparency + (math.sin(t * math.pi * 2) + 1) * 0.22, 0, 0.85)
+                    elseif animation.Mode == "Bounce" then
+                        position = animation.Position + UDim2.fromOffset(0, math.sin(t * math.pi * 2) * 5)
+                    elseif animation.Mode == "Shake" then
+                        rotation = rotation + math.sin(t * math.pi * 8) * 8
+                    end
+                    pcall(function()
+                        target.Rotation = rotation
+                        target.ImageTransparency = transparency
+                        target.Position = position
+                    end)
+                end
+            end
+        end)
+    end
+end
+
+local function skinUiLower(value)
+    return tostring(value or ""):lower()
+end
+
+local function skinUiIsRelevantContainer(instance)
+    local cursor = instance
+    for _ = 1, 6 do
+        if not cursor then break end
+        local name = skinUiLower(cursor.Name)
+        if name:find("skin", 1, true) or name:find("cosmetic", 1, true)
+            or name:find("weapon", 1, true) or name:find("loadout", 1, true)
+            or name:find("inventory", 1, true) or name:find("armory", 1, true)
+            or name:find("equip", 1, true) or name:find("inspect", 1, true)
+            or name:find("shop", 1, true) then
+            return true
+        end
+        cursor = cursor.Parent
+    end
+    return false
+end
+
+local function skinUiCollectRowEvidence(root, record)
+    local hasName, hasImage = false, false
+    local function inspect(node)
+        if node:IsA("TextLabel") or node:IsA("TextButton") or node:IsA("TextBox") then
+            local value = tostring(node.Text or "")
+            if value == record.Original or value == record.Display then
+                hasName = true
+            end
+        elseif node:IsA("ImageLabel") or node:IsA("ImageButton") then
+            local currentImage = tostring(node.Image or "")
+            if currentImage == record.OriginalImage or currentImage == record.OriginalImage2
+                or currentImage == record.DefaultOriginalImage then
+                hasImage = true
+            end
+        end
+    end
+    inspect(root)
+    local count = 0
+    for _, child in ipairs(root:GetDescendants()) do
+        count = count + 1
+        if count > 80 then break end
+        inspect(child)
+        if hasName and hasImage then break end
+    end
+    return hasName, hasImage
+end
+
+local function skinUiRecordMatches(instance, record)
+    local cursor = instance
+    for _ = 1, 5 do
+        if not cursor then break end
+        if cursor:IsA("GuiObject") then
+            local hasName, hasImage = skinUiCollectRowEvidence(cursor, record)
+            if (hasName and hasImage) or skinUiIsRelevantContainer(cursor) then
+                local context = " " .. skinUiLower(cursor.Name) .. " "
+                local parent = cursor.Parent
+                for _ = 1, 4 do
+                    if not parent then break end
+                    context = context .. " " .. skinUiLower(parent.Name) .. " "
+                    if parent:IsA("GuiObject") then
+                        for _, item in ipairs(parent:GetChildren()) do
+                            if item:IsA("TextLabel") or item:IsA("TextButton") then
+                                context = context .. " " .. skinUiLower(item.Text) .. " "
+                            end
+                        end
+                    end
+                    parent = parent.Parent
+                end
+                -- If multiple weapons use the same skin name, require the
+                -- weapon name to be visible in the row/container context.
+                if record.Ambiguous and not context:find(skinUiLower(record.Weapon), 1, true) then
+                    return false
+                end
+                return true
+            end
+        end
+        cursor = cursor.Parent
+    end
+    return false
+end
+
+local function scanRivalsSkinVisuals()
+    local players = game:GetService("Players")
+    local player = players.LocalPlayer
+    local playerGui = player and player:FindFirstChildOfClass("PlayerGui")
+    if not playerGui then return end
+
+    -- Restore only objects this feature previously changed, then reapply the
+    -- current override table. This makes Reset and repeated Apply reliable.
+    for object, animation in pairs(skinUiAnimatedImages) do
+        pcall(function()
+            if object and object.Parent then
+                object.Rotation = animation.Rotation
+                object.ImageTransparency = animation.Transparency
+                object.Position = animation.Position
+            end
+        end)
+        skinUiAnimatedImages[object] = nil
+    end
+    for object, original in pairs(skinUiOriginals) do
+        pcall(function()
+            if original.AppliedText and object:IsA("TextLabel") or original.AppliedText and object:IsA("TextButton") or original.AppliedText and object:IsA("TextBox") then
+                if object.Text == original.AppliedText then object.Text = original.Text end
+            end
+            if original.AppliedImage and (object:IsA("ImageLabel") or object:IsA("ImageButton")) then
+                if object.Image == original.AppliedImage then object.Image = original.Image end
+            end
+        end)
+        skinUiOriginals[object] = nil
+    end
+
+    local recordsByName = {}
+    for _, weapon in ipairs(v118) do
+        local names = fn42(weapon)
+        for _, originalName in ipairs(names) do
+            local byWeapon = skinVisualOverrides[weapon]
+            local override = type(byWeapon) == "table" and byWeapon[originalName] or nil
+            if type(override) == "table" and (override.Name or override.Image or (override.AnimationMode and override.AnimationMode ~= "None")) then
+                local record = {
+                    Weapon = weapon,
+                    Original = originalName,
+                    Display = type(override.Name) == "string" and override.Name ~= "" and override.Name or originalName,
+                    OriginalImage = tostring(override.OriginalImage or ""),
+                    OriginalImage2 = tostring(override.OriginalImage2 or ""),
+                    AdditionalOriginalImages = type(override.AdditionalOriginalImages) == "table" and override.AdditionalOriginalImages or {},
+                    AnimationMode = tostring(override.AnimationMode or "None"),
+                    AnimationSpeed = tonumber(override.AnimationSpeed) or 1,
+                    DefaultOriginalImage = tostring(fn37(originalName) or ""),
+                    NewImage = override.Image,
+                }
+                recordsByName[originalName] = recordsByName[originalName] or {}
+                table.insert(recordsByName[originalName], record)
+            end
+        end
+    end
+
+    for _, records in pairs(recordsByName) do
+        for _, record in ipairs(records) do
+            record.Ambiguous = #records > 1
+        end
+    end
+
+    for _, object in ipairs(playerGui:GetDescendants()) do
+        local isText = object:IsA("TextLabel") or object:IsA("TextButton") or object:IsA("TextBox")
+        local isImage = object:IsA("ImageLabel") or object:IsA("ImageButton")
+
+        -- Watch HUD image slots too: some of them are created before their Image
+        -- property is assigned, so a one-time DescendantAdded scan can miss them.
+        if isImage and not skinUiImageWatch[object] then
+            skinUiImageWatch[object] = object:GetPropertyChangedSignal("Image"):Connect(function()
+                local current = tostring(object.Image or "")
+                for _, skins in pairs(skinVisualOverrides) do
+                    if type(skins) == "table" then
+                        for _, entry in pairs(skins) do
+                            if type(entry) == "table" and current ~= "" and
+                                (current == entry.OriginalImage or current == entry.OriginalImage2
+                                or (type(entry.AdditionalOriginalImages) == "table" and table.find(entry.AdditionalOriginalImages, current))) then
+                                queueRivalsSkinVisualScan()
+                                return
+                            end
+                        end
+                    end
+                end
+            end)
+        end
+
+        if isText or isImage then
+            for _, records in pairs(recordsByName) do
+                for _, record in ipairs(records) do
+                    local originalAssetMatch = isImage and (
+                        (record.OriginalImage ~= "" and object.Image == record.OriginalImage)
+                        or (record.OriginalImage2 ~= "" and object.Image == record.OriginalImage2)
+                        or table.find(record.AdditionalOriginalImages, object.Image) ~= nil
+                    )
+                    local explicitImageMatch = originalAssetMatch and record.NewImage ~= nil
+                    local matchesValue = isText and (object.Text == record.Original or object.Text == record.Display)
+                        or isImage and (record.NewImage ~= nil or record.AnimationMode ~= "None")
+                            and (originalAssetMatch or object.Image == record.DefaultOriginalImage)
+                    -- User-entered original IDs are exact matches, so apply them
+                    -- anywhere in the player's HUD (including the bottom-right
+                    -- quick-utility slot), not only inside skin catalog rows.
+                    if matchesValue and (originalAssetMatch or explicitImageMatch or skinUiRecordMatches(object, record)) then
+                        if isText and record.Display ~= record.Original then
+                            local original = skinUiOriginals[object]
+                            if not original then
+                                original = { Text = object.Text }
+                                skinUiOriginals[object] = original
+                            end
+                            object.Text = record.Display
+                            original.AppliedText = record.Display
+                        elseif isImage and record.NewImage then
+                            local original = skinUiOriginals[object]
+                            if not original then
+                                original = { Image = object.Image }
+                                skinUiOriginals[object] = original
+                            end
+                            object.Image = record.NewImage
+                            original.AppliedImage = record.NewImage
+                        end
+                        if isImage and record.AnimationMode ~= "None" and originalAssetMatch then
+                            skinUiAnimateImage(object, record.AnimationMode, record.AnimationSpeed)
+                        end
+                    end
+                end
+            end
+        end
+    end
+end
+
+queueRivalsSkinVisualScan = function()
+    if skinUiScanQueued then return end
+    skinUiScanQueued = true
+    task.defer(function()
+        task.wait(0.12)
+        skinUiScanQueued = false
+        pcall(scanRivalsSkinVisuals)
+    end)
+end
+
+local function startRivalsSkinVisualTracking()
+    local player = game:GetService("Players").LocalPlayer
+    local playerGui = player and player:FindFirstChildOfClass("PlayerGui")
+    if not playerGui then return end
+    if skinUiConnections.DescendantAdded then return end
+    skinUiConnections.DescendantAdded = playerGui.DescendantAdded:Connect(queueRivalsSkinVisualScan)
+    queueRivalsSkinVisualScan()
+end
+
+task.spawn(function()
+    local player = game:GetService("Players").LocalPlayer
+    if not player then return end
+    local playerGui = player:FindFirstChildOfClass("PlayerGui") or player:WaitForChild("PlayerGui", 20)
+    if playerGui then startRivalsSkinVisualTracking() end
+end)
+
+-- Replace Animation objects at the moment the local client loads them. The
+-- replacement is selected only when the configured weapon currently has the
+-- matching skin equipped in the cosmetic loadout. The source Animation object
+-- is restored immediately after LoadAnimation returns.
+local function normalizeModelAnimationId(value)
+    value = tostring(value or "")
+    local digits = value:match("rbxassetid://(%d+)") or value:match("^(%d+)$")
+    return digits and ("rbxassetid://" .. digits) or nil
+end
+
+local function getSkinModelAnimationReplacement(animationId)
+    local normalized = normalizeModelAnimationId(animationId)
+    if not normalized then return nil end
+
+    local Players = game:GetService("Players")
+    local player = Players.LocalPlayer
+    local playerGui = player and player:FindFirstChildOfClass("PlayerGui")
+
+    if not playerGui then return nil end
+
+    -- Find the modified icon currently displayed in an equipped
+    -- weapon/HUD slot. Ignore ordinary skin catalog entries.
+    local function isEquippedWeaponImage(object, entry)
+        if not object:IsA("ImageLabel")
+            and not object:IsA("ImageButton") then
+            return false
+        end
+
+        if not entry.Image or object.Image ~= entry.Image then
+            return false
+        end
+
+        local original = skinUiOriginals[object]
+
+        -- Confirms this image was changed by our skin replacement system.
+        if not original or original.AppliedImage ~= entry.Image then
+            return false
+        end
+
+        local cursor = object
+
+        for _ = 1, 7 do
+            if not cursor then break end
+
+            local name = string.lower(cursor.Name)
+
+            if name:find("equipped")
+                or name:find("weapon")
+                or name:find("hotbar")
+                or name:find("slot")
+                or name:find("hud") then
+                return true
+            end
+
+            cursor = cursor.Parent
+        end
+
+        return false
+    end
+
+    for weaponName, skins in pairs(skinVisualOverrides) do
+        if type(skins) == "table" then
+            for originalSkinName, entry in pairs(skins) do
+                if type(entry) == "table"
+                    and type(entry.ModelAnimations) == "table"
+                    and entry.Image then
+
+                    local detected = false
+
+                    for _, object in ipairs(playerGui:GetDescendants()) do
+                        if isEquippedWeaponImage(object, entry) then
+                            detected = true
+                            break
+                        end
+                    end
+
+                    if detected then
+                        for _, pair in ipairs(entry.ModelAnimations) do
+                            local originalId =
+                                normalizeModelAnimationId(pair.OriginalId)
+
+                            local replacementId =
+                                normalizeModelAnimationId(pair.ReplacementId)
+
+                            if originalId == normalized and replacementId then
+                                print(
+                                    "[Kicia] Detected modified skin icon: "
+                                    .. weaponName .. " / " .. originalSkinName
+                                )
+
+                                print(
+                                    "[Kicia] Animation replaced: "
+                                    .. originalId .. " -> " .. replacementId
+                                )
+
+                                return replacementId
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    return nil
+end
+
+local _skinAnimHookInstalled = getgenv().KiciaSkinModelAnimationHookInstalled == true
+local _skinAnimOldNamecall
+-- Keep replacement Animation instances alive because Roblox may resolve the
+-- animation asset asynchronously after LoadAnimation returns.
+local _skinAnimReplacementObjects = getgenv().KiciaSkinAnimReplacementObjects
+if type(_skinAnimReplacementObjects) ~= "table" then
+    _skinAnimReplacementObjects = {}
+    getgenv().KiciaSkinAnimReplacementObjects = _skinAnimReplacementObjects
+end
+
+if not _skinAnimHookInstalled then
+    local hookmeta = K.fn("hookmetamethod")
+    local getnamecall = K.fn("getnamecallmethod")
+    local newclosure = K.fn("newcclosure")
+    if hookmeta and getnamecall then
+        local hookOk = pcall(function()
+            local wrapper = function(self, ...)
+                local method = getnamecall()
+                if method == "LoadAnimation" and typeof(self) == "Instance"
+                    and (self:IsA("Animator") or self:IsA("Humanoid") or self:IsA("AnimationController")) then
+                    local args = table.pack(...)
+                    local animationObject = args[1]
+                    if typeof(animationObject) == "Instance" and animationObject:IsA("Animation") then
+                        local sourceId = animationObject.AnimationId
+                        local normalizedSourceId = normalizeModelAnimationId(sourceId)
+                        local replacementId = getSkinModelAnimationReplacement(sourceId)
+                        if replacementId and replacementId ~= normalizedSourceId then
+                            local cloneOk, replacementAnimation = pcall(function()
+                                local clone = Instance.new("Animation")
+                                clone.Name = animationObject.Name .. "_KiciaReplacement"
+                                clone.AnimationId = replacementId
+                                clone.Parent = animationObject.Parent
+                                return clone
+                            end)
+                            if cloneOk and replacementAnimation then
+                                table.insert(_skinAnimReplacementObjects, replacementAnimation)
+                                args[1] = replacementAnimation
+                                local callOk, results = pcall(function()
+                                    return table.pack(_skinAnimOldNamecall(self, table.unpack(args, 1, args.n)))
+                                end)
+                                if callOk then
+                                    return table.unpack(results, 1, results.n)
+                                end
+                                warn("[Kicia] Replacement LoadAnimation failed: " .. tostring(results))
+                            else
+                                warn("[Kicia] Could not create replacement Animation: " .. tostring(replacementAnimation))
+                            end
+                        end
+                    end
+                end
+                return _skinAnimOldNamecall(self, ...)
+            end
+            _skinAnimOldNamecall = hookmeta(game, "__namecall", newclosure and newclosure(wrapper) or wrapper)
+        end)
+        if hookOk then
+            getgenv().KiciaSkinModelAnimationHookInstalled = true
+        else
+            warn("[Kicia] Could not install local model animation replacement hook.")
+        end
+    else
+        warn("[Kicia] Executor lacks hookmetamethod/getnamecallmethod; model animation replacement is saved but cannot run here.")
+    end
+end
+
+v134 = v123:AddTextBox({ Label = "Search Skins" })
+v135 = v123:AddSkinChanger({ HeightMode = "Fill", State = "Loading" })
 local v136 = v126:AddTextBox({ Label = "Search Wraps" })
 local v137 = v126:AddToggle({ Label = "Inverted Wrap" })
 local v138 = v126:AddSkinChanger({ HeightMode = "Fill", State = "Loading" })
@@ -59882,14 +60910,14 @@ local v142 = v130:AddButton({ Label = "Retry Loading Charm Catalog", Variant = "
 v142:SetVisible(false)
 local v143 = v133:AddTextBox({ Label = "Search Finishers" })
 local v144 = v133:AddSkinChanger({ HeightMode = "Fill", State = "Loading" })
-local tbl22 = {}
+tbl22 = {}
 local tbl23 = {}
 local tbl24 = {}
 local tbl25 = {}
 local flag20 = false
 local flag21 = false
 
-local function fn50(arg3, arg4, arg5, arg6)
+fn50 = function(arg3, arg4, arg5, arg6)
 arg3:SetFilter(fn40(arg4))
 
 if arg4 ~= "" then
@@ -59967,7 +60995,7 @@ end, function()
 return v86[153]
 end)
 
-local function fn52()
+fn52 = function()
 if str7 == "All" then
 v135:Set(v86[96], true)
 v138:Set("Unselected", true)
@@ -59989,7 +61017,7 @@ return
 end
 
 local v145 = v86[34]
-v135:Set(fn39(skinChangerSelections.Skin), v145)
+v135:Set(skinDisplayName(str7, fn39(skinChangerSelections.Skin)), v145)
 local wrap = skinChangerSelections.Wrap
 
 if wrap ~= nil then
@@ -60010,7 +61038,7 @@ local flag22 = false
 arg2.Skins:OnFirstOpen(function()
 v135:SetState("Loading")
 tbl22 = fn42(str7)
-v135:SetItems(fn41(tbl22))
+v135:SetItems(fn41(tbl22, nil, str7))
 flag22 = true
 fn50(v135, v134.Value, tbl22, str7 == "All")
 fn52()
@@ -60121,7 +61149,7 @@ fn48 = function()
 if flag22 then
 v135:SetState("Loading")
 tbl22 = fn42(str7)
-v135:SetItems(fn41(tbl22), true)
+v135:SetItems(fn41(tbl22, nil, str7), true)
 fn50(v135, v134.Value, tbl22, str7 == "All")
 end
 
@@ -60141,7 +61169,7 @@ end)
 return
 end
 
-arg.Cosmetics:SetSkinChangerChoice(str7, { Kind = "Skin", Name = fn38(arg3) })
+arg.Cosmetics:SetSkinChangerChoice(str7, { Kind = "Skin", Name = fn38(skinRealName(str7, arg3)) })
 end)
 
 v138:OnChanged(function()
@@ -60241,7 +61269,7 @@ return io.c
 end
 end
 do -- ip
-local function fn35() tbl17 .aE(); tbl17 .hN();local I,W,N,P= tbl17 .il(), tbl17 .im(), tbl17 .io(),{Overview="rbxassetid://89644754139307",Skins="rbxassetid://97652569554326",Wraps="rbxassetid://76631821212930",Charms="rbxassetid://125353572203968",Finishers="rbxassetid://82039875682356",Presets="rbxassetid://119633739754015"};return function(l,a)local e=a:AddTab({Label="Cosmetics",Icon="rbxassetid://128162112866809",Description="Manage cosmetic runtime, catalogs, and cosmetic presets."});e:AddTab({Label="Skin Modifier",Icon=P.Skins,Description="Skin modifier tools."});N(l,(e:AddTab({Label="Presets",Icon=P.Presets,Description="Create, load, automate, and delete whole cosmetic loadouts."}):Grid({Columns=2})));W(l,e:AddTab({Label="Overview",Icon=P.Overview,Description="Enable cosmetic features, unlock cosmetics, reroll, and share your active look."}):Grid({Columns=2}),(I(l,{Skins=e:AddTab({Label="Skins",Icon=P.Skins,Description="Browse and apply weapon skin variants."}),Wraps=e:AddTab({Label="Wraps",Icon=P.Wraps,Description="Browse weapon wraps and control inverted patterns."}),Charms=e:AddTab({Label="Charms",Icon=P.Charms,Description="Browse weapon charms and optionally override rank charms."}),Finishers=e:AddTab({Label="Finishers",Icon=P.Finishers,Description="Browse and apply weapon finishers."})})));end;end
+local function fn35() tbl17 .aE(); tbl17 .hN();local I,W,N,P= tbl17 .il(), tbl17 .im(), tbl17 .io(),{Overview="rbxassetid://89644754139307",Skins="rbxassetid://97652569554326",Wraps="rbxassetid://76631821212930",Charms="rbxassetid://125353572203968",Finishers="rbxassetid://82039875682356",Presets="rbxassetid://119633739754015"};return function(l,a)local e=a:AddTab({Label="Cosmetics",Icon="rbxassetid://128162112866809",Description="Manage cosmetic runtime, catalogs, and cosmetic presets."});N(l,(e:AddTab({Label="Presets",Icon=P.Presets,Description="Create, load, automate, and delete whole cosmetic loadouts."}):Grid({Columns=2})));W(l,e:AddTab({Label="Overview",Icon=P.Overview,Description="Enable cosmetic features, unlock cosmetics, reroll, and share your active look."}):Grid({Columns=2}),(I(l,{Skins=e:AddTab({Label="Skins",Icon=P.Skins,Description="Browse and apply weapon skin variants."}),Wraps=e:AddTab({Label="Wraps",Icon=P.Wraps,Description="Browse weapon wraps and control inverted patterns."}),Charms=e:AddTab({Label="Charms",Icon=P.Charms,Description="Browse weapon charms and optionally override rank charms."}),Finishers=e:AddTab({Label="Finishers",Icon=P.Finishers,Description="Browse and apply weapon finishers."})})));end;end
 
 tbl17.ip = function()
 local ip = tbl17.cache.ip
@@ -67110,3 +68138,128 @@ _ls.Enabled = false
 end
 end)
 end)
+
+-- UI-only customization panel scaffold appended below.
+-- Standalone UI-only Cosmetics customization panel scaffold.
+-- This script creates a mock tab with name, icon, and animation controls.
+-- It intentionally does not apply cosmetic changes to game assets or remotes.
+
+local Players = game:GetService("Players")
+local player = Players.LocalPlayer
+local playerGui = player:WaitForChild("PlayerGui")
+
+local gui = Instance.new("ScreenGui")
+gui.Name = "CosmeticsCustomizationMock"
+gui.ResetOnSpawn = false
+gui.Parent = playerGui
+
+local panel = Instance.new("Frame")
+panel.Name = "Panel"
+panel.Size = UDim2.fromOffset(420, 360)
+panel.Position = UDim2.new(0.5, -210, 0.5, -180)
+panel.BackgroundColor3 = Color3.fromRGB(24, 28, 38)
+panel.BorderSizePixel = 0
+panel.Parent = gui
+
+local corner = Instance.new("UICorner")
+corner.CornerRadius = UDim.new(0, 10)
+corner.Parent = panel
+
+local title = Instance.new("TextLabel")
+title.Size = UDim2.new(1, -20, 0, 36)
+title.Position = UDim2.fromOffset(10, 8)
+title.BackgroundTransparency = 1
+title.Text = "Cosmetics  /  Customization"
+title.TextColor3 = Color3.fromRGB(230, 235, 245)
+title.Font = Enum.Font.GothamBold
+title.TextSize = 16
+title.TextXAlignment = Enum.TextXAlignment.Left
+title.Parent = panel
+
+local body = Instance.new("Frame")
+body.Name = "CustomTab"
+body.Size = UDim2.new(1, -20, 1, -54)
+body.Position = UDim2.fromOffset(10, 46)
+body.BackgroundColor3 = Color3.fromRGB(31, 36, 48)
+body.BorderSizePixel = 0
+body.Parent = panel
+
+local bodyCorner = Instance.new("UICorner")
+bodyCorner.CornerRadius = UDim.new(0, 8)
+bodyCorner.Parent = body
+
+local padding = Instance.new("UIPadding")
+padding.PaddingTop = UDim.new(0, 12)
+padding.PaddingBottom = UDim.new(0, 12)
+padding.PaddingLeft = UDim.new(0, 12)
+padding.PaddingRight = UDim.new(0, 12)
+padding.Parent = body
+
+local layout = Instance.new("UIListLayout")
+layout.Padding = UDim.new(0, 10)
+layout.SortOrder = Enum.SortOrder.LayoutOrder
+layout.Parent = body
+
+local function sectionLabel(text)
+    local label = Instance.new("TextLabel")
+    label.Size = UDim2.new(1, 0, 0, 22)
+    label.BackgroundTransparency = 1
+    label.Text = text
+    label.TextColor3 = Color3.fromRGB(100, 170, 255)
+    label.Font = Enum.Font.GothamBold
+    label.TextSize = 13
+    label.TextXAlignment = Enum.TextXAlignment.Left
+    label.Parent = body
+    return label
+end
+
+local function textbox(labelText, placeholder)
+    local label = Instance.new("TextLabel")
+    label.Size = UDim2.new(1, 0, 0, 18)
+    label.BackgroundTransparency = 1
+    label.Text = labelText
+    label.TextColor3 = Color3.fromRGB(220, 225, 235)
+    label.Font = Enum.Font.Gotham
+    label.TextSize = 12
+    label.TextXAlignment = Enum.TextXAlignment.Left
+    label.Parent = body
+
+    local box = Instance.new("TextBox")
+    box.Size = UDim2.new(1, 0, 0, 32)
+    box.BackgroundColor3 = Color3.fromRGB(40, 46, 60)
+    box.TextColor3 = Color3.fromRGB(235, 240, 250)
+    box.PlaceholderColor3 = Color3.fromRGB(140, 150, 165)
+    box.PlaceholderText = placeholder
+    box.Text = ""
+    box.ClearTextOnFocus = false
+    box.Font = Enum.Font.Gotham
+    box.TextSize = 13
+    box.Parent = body
+
+    local c = Instance.new("UICorner")
+    c.CornerRadius = UDim.new(0, 6)
+    c.Parent = box
+    return box
+end
+
+sectionLabel("NAME")
+local nameBox = textbox("Display name", "Enter a custom name")
+
+sectionLabel("ICON")
+local iconBox = textbox("Image asset reference", "Enter an image ID or reference")
+
+sectionLabel("ANIMATION")
+local animationBox = textbox("Animation reference", "Enter an animation ID or reference")
+
+local status = Instance.new("TextLabel")
+status.Size = UDim2.new(1, 0, 0, 24)
+status.BackgroundTransparency = 1
+status.Text = "UI scaffold only — inputs are not applied to game assets."
+status.TextColor3 = Color3.fromRGB(155, 165, 180)
+status.Font = Enum.Font.Gotham
+status.TextSize = 11
+status.TextWrapped = true
+status.Parent = body
+
+-- Frame layout sizing is automatic; CanvasSize is only valid on ScrollingFrame.
+layout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function() end)
