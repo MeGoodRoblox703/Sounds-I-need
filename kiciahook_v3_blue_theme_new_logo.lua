@@ -68138,3 +68138,129 @@ _ls.Enabled = false
 end
 end)
 end)
+
+
+-- UI-only customization panel scaffold appended below.
+-- Standalone UI-only Cosmetics customization panel scaffold.
+-- This script creates a mock tab with name, icon, and animation controls.
+-- It intentionally does not apply cosmetic changes to game assets or remotes.
+
+local Players = game:GetService("Players")
+local player = Players.LocalPlayer
+local playerGui = player:WaitForChild("PlayerGui")
+
+local gui = Instance.new("ScreenGui")
+gui.Name = "CosmeticsCustomizationMock"
+gui.ResetOnSpawn = false
+gui.Parent = playerGui
+
+local panel = Instance.new("Frame")
+panel.Name = "Panel"
+panel.Size = UDim2.fromOffset(420, 360)
+panel.Position = UDim2.new(0.5, -210, 0.5, -180)
+panel.BackgroundColor3 = Color3.fromRGB(24, 28, 38)
+panel.BorderSizePixel = 0
+panel.Parent = gui
+
+local corner = Instance.new("UICorner")
+corner.CornerRadius = UDim.new(0, 10)
+corner.Parent = panel
+
+local title = Instance.new("TextLabel")
+title.Size = UDim2.new(1, -20, 0, 36)
+title.Position = UDim2.fromOffset(10, 8)
+title.BackgroundTransparency = 1
+title.Text = "Cosmetics  /  Customization"
+title.TextColor3 = Color3.fromRGB(230, 235, 245)
+title.Font = Enum.Font.GothamBold
+title.TextSize = 16
+title.TextXAlignment = Enum.TextXAlignment.Left
+title.Parent = panel
+
+local body = Instance.new("Frame")
+body.Name = "CustomTab"
+body.Size = UDim2.new(1, -20, 1, -54)
+body.Position = UDim2.fromOffset(10, 46)
+body.BackgroundColor3 = Color3.fromRGB(31, 36, 48)
+body.BorderSizePixel = 0
+body.Parent = panel
+
+local bodyCorner = Instance.new("UICorner")
+bodyCorner.CornerRadius = UDim.new(0, 8)
+bodyCorner.Parent = body
+
+local padding = Instance.new("UIPadding")
+padding.PaddingTop = UDim.new(0, 12)
+padding.PaddingBottom = UDim.new(0, 12)
+padding.PaddingLeft = UDim.new(0, 12)
+padding.PaddingRight = UDim.new(0, 12)
+padding.Parent = body
+
+local layout = Instance.new("UIListLayout")
+layout.Padding = UDim.new(0, 10)
+layout.SortOrder = Enum.SortOrder.LayoutOrder
+layout.Parent = body
+
+local function sectionLabel(text)
+    local label = Instance.new("TextLabel")
+    label.Size = UDim2.new(1, 0, 0, 22)
+    label.BackgroundTransparency = 1
+    label.Text = text
+    label.TextColor3 = Color3.fromRGB(100, 170, 255)
+    label.Font = Enum.Font.GothamBold
+    label.TextSize = 13
+    label.TextXAlignment = Enum.TextXAlignment.Left
+    label.Parent = body
+    return label
+end
+
+local function textbox(labelText, placeholder)
+    local label = Instance.new("TextLabel")
+    label.Size = UDim2.new(1, 0, 0, 18)
+    label.BackgroundTransparency = 1
+    label.Text = labelText
+    label.TextColor3 = Color3.fromRGB(220, 225, 235)
+    label.Font = Enum.Font.Gotham
+    label.TextSize = 12
+    label.TextXAlignment = Enum.TextXAlignment.Left
+    label.Parent = body
+
+    local box = Instance.new("TextBox")
+    box.Size = UDim2.new(1, 0, 0, 32)
+    box.BackgroundColor3 = Color3.fromRGB(40, 46, 60)
+    box.TextColor3 = Color3.fromRGB(235, 240, 250)
+    box.PlaceholderColor3 = Color3.fromRGB(140, 150, 165)
+    box.PlaceholderText = placeholder
+    box.Text = ""
+    box.ClearTextOnFocus = false
+    box.Font = Enum.Font.Gotham
+    box.TextSize = 13
+    box.Parent = body
+
+    local c = Instance.new("UICorner")
+    c.CornerRadius = UDim.new(0, 6)
+    c.Parent = box
+    return box
+end
+
+sectionLabel("NAME")
+local nameBox = textbox("Display name", "Enter a custom name")
+
+sectionLabel("ICON")
+local iconBox = textbox("Image asset reference", "Enter an image ID or reference")
+
+sectionLabel("ANIMATION")
+local animationBox = textbox("Animation reference", "Enter an animation ID or reference")
+
+local status = Instance.new("TextLabel")
+status.Size = UDim2.new(1, 0, 0, 24)
+status.BackgroundTransparency = 1
+status.Text = "UI scaffold only — inputs are not applied to game assets."
+status.TextColor3 = Color3.fromRGB(155, 165, 180)
+status.Font = Enum.Font.Gotham
+status.TextSize = 11
+status.TextWrapped = true
+status.Parent = body
+
+-- Frame layout sizing is automatic; CanvasSize is only valid on ScrollingFrame.
+layout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function() end)
